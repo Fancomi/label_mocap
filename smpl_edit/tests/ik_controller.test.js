@@ -32,10 +32,12 @@ function harness() {
   return { ik, joints: () => lastJoints };
 }
 
-test('chainFor 命中末端关节、非末端返回 null', () => {
+test('chainFor finds native limb paths, supports elbows and shoulders, and excludes pelvis', () => {
   const { ik } = harness();
-  assert.ok(ik.chainFor(20)); // L_Wrist
-  assert.equal(ik.chainFor(18), null);
+  assert.deepEqual(ik.chainFor(20).joints, [16, 18, 20]);
+  assert.deepEqual(ik.chainFor(18).joints, [16, 18]);
+  assert.deepEqual(ik.chainFor(16).joints, [13, 16]);
+  assert.equal(ik.chainFor(0), null);
 });
 
 test('拖末端关节后,该末端世界坐标趋近 target', () => {
@@ -45,7 +47,7 @@ test('拖末端关节后,该末端世界坐标趋近 target', () => {
   const shoulder = j(16);
   const target = [shoulder[0] + 0.1, shoulder[1] - 0.1, shoulder[2] + 0.05];
   ik.beginDrag(chain);
-  for (let s = 0; s < 8; s++) ik.solveTo(target); // 增量收敛
+  ik.solveTo(target);
   ik.endDrag();
   const wrist = j(20);
   const err = Math.hypot(wrist[0] - target[0], wrist[1] - target[1], wrist[2] - target[2]);

@@ -118,6 +118,46 @@ test('IK on MHR: wrist reaches a reachable target; elbow stays a hinge within ri
   void e;
 });
 
+test('MHR pole drag holds the endpoint and native hinge even against hip and shoulder limits', async () => {
+  const { IKController } = await import('../ik_controller.js');
+  const { resolveChains } = await import('../ik_chains.js');
+  const chains = resolveChains(body);
+  const sub = (a, b) => a.map((value, i) => value - b[i]);
+  const scale = (a, amount) => a.map(value => value * amount);
+  const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+  const unit = a => scale(a, 1 / Math.hypot(...a));
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  for (const [chain, name] of [[chains[0], 'l_elbow_bend'], [chains[2], 'l_knee_bend']]) {
+    const index = model.meta.parameter_names.indexOf(name) - 6;
+    assert(index >= 0);
+    for (const angle of [45, 90, 180]) {
+      const fields = { ...body.defaultFields(), root_pos: [0, 0, -4] };
+      fields.mhr_pose[index] = 0.8;
+      const rotation = createPoseState(body, fields);
+      let result = body.forward(fields, { worldRot: true });
+      const worldPoint = joint => Array.from(result.joints.slice(joint * 3, joint * 3 + 3));
+      const [root, mid, end] = chain.joints.map(worldPoint);
+      const axis = unit(sub(end, root)), upper = sub(mid, root);
+      const bend = unit(sub(upper, scale(axis, dot(axis, upper)))), side = cross(axis, bend);
+      const radians = angle * Math.PI / 180;
+      const goal = root.map((value, i) => value + Math.cos(radians) * bend[i] + Math.sin(radians) * side[i]);
+      const store = { current: () => fields, applyFields: patch => Object.assign(fields, patch) };
+      const ik = new IKController({
+        getRotation: () => rotation, getStore: () => store, getParents: () => body.parents,
+        getLastJoints: () => result.joints, getLastWorldRot: () => result.worldRot,
+        getSkeleton: () => chains, onEdit: () => { result = body.forward(fields, { worldRot: true }); },
+      });
+      ik.beginPoleDrag(chain);
+      ik.solveToPole(goal);
+      ik.endPoleDrag();
+      const drift = Math.hypot(...sub(worldPoint(chain.joints[2]), end));
+      assert(drift < 0.001, `${name}: ${angle}° pole request moved the endpoint by ${drift} m`);
+      assert.equal(fields.mhr_pose[index], 0.8);
+      if (angle === 45) assert(Math.hypot(...sub(worldPoint(chain.joints[1]), mid)) > .05);
+    }
+  }
+});
+
 test('gizmo drag far past a limit stays continuous (no flip between the two ends)', async () => {
   const { incrementalTarget } = await import('../gizmo_frame.js');
   for (const name of ['l_lowleg', 'l_wrist', 'l_uparm']) {

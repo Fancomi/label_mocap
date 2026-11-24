@@ -16,6 +16,18 @@ function guideLine(chain) {
   return line;
 }
 
+function updatePositions(line, chain, joints) {
+  const positions = line.geometry.getAttribute('position');
+  line.visible = writeChainPositions(positions.array, chain, joints);
+  if (line.visible) positions.needsUpdate = true;
+}
+
+function disposeLine(line) {
+  line.geometry.dispose();
+  line.material.dispose();
+  line.removeFromParent();
+}
+
 export class IKChainGuides {
   constructor(scene) {
     this.group = new THREE.Group();
@@ -35,26 +47,34 @@ export class IKChainGuides {
       for (const { line } of this.paths) this.group.add(line);
     }
     for (const { chain, line } of this.paths) {
-      if (this.joints !== joints) {
-        const positions = line.geometry.getAttribute('position');
-        line.visible = writeChainPositions(positions.array, chain, joints);
-        if (line.visible) positions.needsUpdate = true;
-      }
+      if (this.joints !== joints) updatePositions(line, chain, joints);
       if (this.selected !== selected) {
         line.material.color.setHex(chain === selected ? 0xffd489 : 0x67e8f9);
         line.material.opacity = chain === selected ? 0.95 : 0.65;
       }
+    }
+    if (this.selected !== selected) {
+      if (this.secondary) disposeLine(this.secondary);
+      this.secondary = null;
+      if (selected?.kind === 'secondary') {
+        this.secondary = guideLine(selected);
+        this.secondary.material.color.setHex(0xffd489);
+        this.secondary.material.opacity = 0.95;
+        this.secondary.renderOrder++;
+        this.group.add(this.secondary);
+      }
+    }
+    if (this.secondary && (this.selected !== selected || this.joints !== joints)) {
+      updatePositions(this.secondary, selected, joints);
     }
     this.joints = joints;
     this.selected = selected;
   }
 
   clear() {
-    for (const { line } of this.paths) {
-      line.geometry.dispose();
-      line.material.dispose();
-    }
-    this.group.clear();
+    for (const { line } of this.paths) disposeLine(line);
+    if (this.secondary) disposeLine(this.secondary);
+    this.secondary = null;
     this.paths = [];
     this.joints = this.selected = undefined;
   }

@@ -135,7 +135,7 @@ function saveAxisPreference(reset = false) {
 // ── 人体模型 / 手部开关 ─────────────────────────────────────────────────────
 function setBody(next) {
   body = next;
-  body.ikSkeleton = resolveChains(body);   // 手臂(肩-肘-腕)、腿(髋-膝-踝)两段链
+  body.ikSkeleton = resolveChains(body);
   scene.setBody(body);
   panels.setBody(body);
   scene.setMeshOpacity(+$('mesh-opacity').value);
@@ -602,12 +602,13 @@ function boot() {
 
   handleObjects.push(...rootHandle.sceneObjects(), ...poseGizmo.sceneObjects());
   const renderHooks = new Set();
-  // IK(拖手腕/脚踝,肩肘或髋膝自动反解;MHR 的肘、膝投影到弯曲轴并遵守限位)。
+  // IK 按模型的关节链和原生限位求解。
   installIK({
     scene, camera: hub.activeCamera(), canvas, getStore: () => store, getRotation: () => rotation,
     getLastJoints: () => lastJoints, getLastWorldRot: () => lastWorldRot, getUI: () => ui,
     getParents: () => body?.parents, isPlaying: () => playing, onEdit: applyAnnotation,
-    getSkeleton: () => body?.ikSkeleton ?? null, poseJointOf: (k) => body.poseJoints[k],
+    getSkeleton: () => body?.ikSkeleton ?? null, getPoseJoints: () => body?.poseJoints,
+    poseJointOf: (k) => body.poseJoints[k],
     jointGridButtons: jointFigure.buttons(), setStatus, requestSync: () => syncUI(),
     toggleButton: $('ik-toggle'), gizmoSpace,
     registerSyncHook: (fn) => syncHooks.push(fn),
