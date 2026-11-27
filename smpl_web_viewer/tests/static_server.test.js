@@ -102,6 +102,42 @@ test('favicon request does not produce a not-found error', async () => {
   }
 });
 
+test('directory without trailing slash redirects so relative imports resolve', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'smpl-static-'));
+  const root = join(base, 'root');
+  await mkdir(join(root, 'label'), { recursive: true });
+  await writeFile(join(root, 'label', 'index.html'), 'label', 'utf8');
+
+  const server = await startStaticServer(root);
+  try {
+    const redirect = await httpGet(server.port, '/label?x=1');
+    assert.equal(redirect.statusCode, 301);
+    assert.equal(redirect.headers.location, '/label/?x=1');
+    const page = await httpGet(server.port, '/label/');
+    assert.equal(page.statusCode, 200);
+    assert.equal(page.body, 'label');
+  } finally {
+    await server.stop();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('dot directories are not served', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'smpl-static-'));
+  const root = join(base, 'root');
+  await mkdir(join(root, '.git'), { recursive: true });
+  await writeFile(join(root, '.git', 'HEAD'), 'ref: refs/heads/main', 'utf8');
+
+  const server = await startStaticServer(root);
+  try {
+    const response = await httpGet(server.port, '/.git/HEAD');
+    assert.equal(response.statusCode, 403);
+  } finally {
+    await server.stop();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 async function startStaticServer(root, extraArgs = []) {
   const port = await getFreePort();
   const child = spawn(process.execPath, [serverScript, '--root', root, '--port', String(port), ...extraArgs], {
@@ -145,7 +181,7 @@ async function httpGet(port, path) {
         body += chunk;
       });
       res.on('end', () => {
-        resolve({ statusCode: res.statusCode, body });
+        resolve({ statusCode: res.statusCode, headers: res.headers, body });
       });
     });
     req.on('error', reject);

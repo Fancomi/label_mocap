@@ -239,7 +239,6 @@ export class ViewHub {
     if (sizing === 'fit' && this.activeView()?.kind === 'aligned') this.activeView().reset();
     this.relayout();
   }
-  focusId() { return this._focusId; }
   setMode(mode, focusId = this._focusId) {
     this._mode = mode;
     this._focusId = focusId;

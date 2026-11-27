@@ -134,13 +134,6 @@ export class LabelScene {
     this._grid.position.set(0, -1, 0).applyQuaternion(q);
   }
 
-  setGrid(size, step) {
-    if (Number.isFinite(size) && size > 0) this._gridSize = size;
-    if (Number.isFinite(step) && step > 0) this._gridStep = step;
-    this.buildGrid();
-    this._applyVisibility();
-  }
-
   setFlag(key, value) { this._flags[key] = value; this._applyVisibility(); }
 
   setMeshOpacity(v) {
@@ -284,15 +277,13 @@ export class LabelScene {
       s.position.set(joints[j * 3], joints[j * 3 + 1], joints[j * 3 + 2]);
     }
 
-    // Bone endpoints
+    // Bone endpoints:原地写。setFromPoints 在 r160 每次都新建 BufferAttribute(新 GL buffer)。
     for (let bi = 0; bi < this._bones.length; bi++) {
       const [a, b] = this._bones[bi];
-      const line = this._bonesGroup.children[bi];
-      line.geometry.setFromPoints([
-        new THREE.Vector3(joints[a * 3], joints[a * 3 + 1], joints[a * 3 + 2]),
-        new THREE.Vector3(joints[b * 3], joints[b * 3 + 1], joints[b * 3 + 2]),
-      ]);
-      line.geometry.attributes.position.needsUpdate = true;
+      const attr = this._bonesGroup.children[bi].geometry.attributes.position;
+      attr.setXYZ(0, joints[a * 3], joints[a * 3 + 1], joints[a * 3 + 2]);
+      attr.setXYZ(1, joints[b * 3], joints[b * 3 + 1], joints[b * 3 + 2]);
+      attr.needsUpdate = true;
     }
   }
 
@@ -324,11 +315,10 @@ export class LabelScene {
       this._bgFar = mk(); this._bgFar.renderOrder = -1; this._dataCam.add(this._bgFar);
       this._bgNear = mk(); this._bgNear.renderOrder = 0; this._dataCam.add(this._bgNear);
     }
-    this._bgFar.geometry.dispose();
-    this._bgFar.geometry = new THREE.PlaneGeometry(p.far.w, p.far.h);
+    // 视频每帧都会走到这里:尺寸没变就不重建平面几何。
+    setPlaneSize(this._bgFar, p.far.w, p.far.h);
     this._bgFar.position.set(0, 0, p.far.z);
-    this._bgNear.geometry.dispose();
-    this._bgNear.geometry = new THREE.PlaneGeometry(p.near.w, p.near.h);
+    setPlaneSize(this._bgNear, p.near.w, p.near.h);
     this._bgNear.position.set(0, 0, p.near.z);
     // 放大看细节:LinearFilter + 关 mipmap 直采原图最清晰。纹理对象共享,设一次即可。
     texture.minFilter = THREE.LinearFilter;
@@ -379,4 +369,11 @@ export class LabelScene {
     this._headLight.target.position.set(c[0], c[1], c[2]);
     this._headLight.position.copy(cam.position);
   }
+}
+
+function setPlaneSize(plane, w, h) {
+  const prm = plane.geometry.parameters;
+  if (prm && prm.width === w && prm.height === h) return;
+  plane.geometry.dispose();
+  plane.geometry = new THREE.PlaneGeometry(w, h);
 }

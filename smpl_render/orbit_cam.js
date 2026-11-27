@@ -24,11 +24,6 @@ export class OrbitCam {
     this._front = 'X';
   }
 
-  lookAtTarget(vec3) {
-    this.controls.target.set(vec3.x, vec3.y, vec3.z);
-    this.controls.update();
-  }
-
   // 设定观察坐标系:up=上轴, front=朝向相机的轴。target=环绕中心, radius=点云半径。
   // 只移动相机与改 up,不触碰几何。
   setFrame(up, front, target = null, radius = null) {

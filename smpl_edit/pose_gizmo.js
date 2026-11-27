@@ -15,7 +15,7 @@ export class PoseGizmo extends TransformHandle {
     this._getRotation = getRotation;
     this._getStore = getStore;
     this._onEdit = onEdit;
-    this._jointBody = null;       // body-pose index (0..20)
+    this._jointBody = null;       // body-pose index (model-dependent)
     this._qParentWorld = [0, 0, 0, 1];
     this._tc.addEventListener('dragging-changed', (e) => {
       this._prevTarget = null;   // 每次拖拽从头累计

@@ -57,7 +57,7 @@ test('sequenceLabel matches legacy src/name display', () => {
 test('viewer html uses relative paths for pages subdirectory hosting', async () => {
   const html = await readFile(new URL('../smpl_viewer/viewer.html', import.meta.url), 'utf8');
   assert.match(html, /src="\.\/viewer\.js"/);
-  assert.match(html, /"three": "\.\/vendor\/three\.module\.js"/);
+  assert.match(html, /"three": "\.\.\/smpl_web_viewer\/public\/vendor\/three\.module\.js"/);
   assert.doesNotMatch(html, /src="\/viewer\.js"/);
   assert.doesNotMatch(html, /"\/smpl_viewer\//);
   assert.doesNotMatch(html, /"\/smpl_web_viewer\//);

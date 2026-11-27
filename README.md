@@ -70,7 +70,7 @@ the default engineering smoke test.
 | --- | ---: | --- |
 | `npm run serve` / `make serve` / `bash smpl_viewer/run.sh` | 8902 | Main viewer from repo root. |
 | `python3 -m smpl_viewer.server` | 8902 | Python stdlib static compatibility server. |
-| `npm run serve:web` / `make serve-web` | 5174 | `smpl_web_viewer` sample app. |
+| `npm run serve:web` / `make serve-web` | 5174 | Repo root; open `/smpl_web_viewer/` (the sample app imports `../smpl_core/`). |
 | `npm run serve:label` / `serve:pcd` / `serve:kpt` | 5175 / 5176 / 5177 | Repo root via `smpl_web_viewer/tools/static_server.mjs`; open the app path. |
 
 ## Assets

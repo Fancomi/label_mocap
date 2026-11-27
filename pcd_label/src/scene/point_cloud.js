@@ -53,7 +53,6 @@ export class PointCloud {
   setDecimation(ratio) { this._stride = Math.max(1, Math.round(1 / Math.min(1, Math.max(0.01, ratio)))); this._rebuild(); }
   setPointSize(s) { this._mat.size = s; }
   setOpacity(v) { this._mat.opacity = v; this._mat.transparent = v < 1; this._mat.needsUpdate = true; }
-  setSolidColor(rgb) { this._solid = rgb; if (this._mode === 'solid') this._rebuild(); }
   setHeightAxis(idx) { this._heightAxis = idx; if (this._mode === 'height') this._rebuild(); }
 
   _rebuild() {
@@ -90,5 +89,4 @@ export class PointCloud {
   }
 
   setVisible(v) { this.object.visible = v; }
-  dispose() { this._geom.dispose(); this._mat.dispose(); }
 }

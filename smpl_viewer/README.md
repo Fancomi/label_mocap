@@ -11,8 +11,8 @@ data API in the playback path.
 bash smpl_viewer/run.sh
 ```
 
-Open <http://127.0.0.1:8902/>. The root page redirects to
-`smpl_viewer/viewer.html`.
+Open <http://127.0.0.1:8902/> (the repository landing page) and pick
+「SMPL 查看器」, or go straight to <http://127.0.0.1:8902/smpl_viewer/viewer.html>.
 
 Optional arguments:
 
@@ -23,7 +23,7 @@ bash smpl_viewer/run.sh 8765 0.0.0.0
 
 ## Use Data
 
-Click `选择本地 a1 目录` and select a directory like:
+Click `📂 选择数据 ▾` → 目录 and select a directory like:
 
 ```txt
 a_famale_224/a/a1
@@ -51,8 +51,9 @@ for `player_0.json`, then opens a second picker for the JPG frames.
 
 ## GitHub Pages
 
-The repository root `index.html` redirects to `smpl_viewer/viewer.html`, and
-the viewer uses relative module, worker, vendor, and model paths. This lets the
+The repository root `index.html` is a landing page linking to
+`smpl_viewer/viewer.html`, and the viewer uses relative module, worker, vendor,
+and model paths. This lets the
 same page work from a GitHub Pages project URL such as:
 
 ```txt

@@ -14,8 +14,7 @@ tests remain predictable.
 | `smpl_web_viewer/public/models/mhr_lod1.LICENSE.txt` | License | — | Apache-2.0 from the MHR release; ship alongside the model. |
 | `tools/mhr/` | Offline tooling | No | MHR export, numpy reference forward, sam-3d-body bundle converter, offline batch derivation (`derive_dataset.mjs`, node). Needs torch + the MHR release `assets/` (kept outside the repo). |
 | `smpl_core/tests/fixtures/mhr_forward_cases.json` | Test fixture | No | Synthetic params + official MHR outputs; no capture data. |
-| `smpl_viewer/vendor/` | Web runtime vendor JS | Yes | Vendored Three.js for `smpl_viewer/viewer.html`. |
-| `smpl_web_viewer/public/vendor/` | Web runtime vendor JS | Yes for sample app | Vendored Three.js for `smpl_web_viewer/index.html`. |
+| `smpl_web_viewer/public/vendor/` | Web runtime vendor JS | Yes | The one vendored Three.js (r160 + OrbitControls/TransformControls), shared by every app's importmap. |
 | `smpl_viewer/_data/smpl/*.pkl` and `*.npy` | Offline Python SMPL source | No | Used by Python tools/tests/exporters, not by browser playback. |
 | `smpl_web_viewer/tools/` | Offline tooling | No | Converts source SMPL and sequence data into static Web assets. |
 | `smpl_web_viewer/public/samples/a_famale_224/` | Sample sequence | Only for sample app | Static sample JSON; images are referenced but not copied. |

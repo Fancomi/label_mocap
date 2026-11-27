@@ -173,7 +173,7 @@ export class Panels {
       const num = $(numId);
       const slider = $(sliderId);
       if (!num || !slider) continue;
-      num.addEventListener('focus', begin);
+      // 不在 focus 时开事务:只聚焦/离开会压一条空撤销记录,撤销它还会把文件标脏。input 里 begin() 已足够。
       num.addEventListener('input', () => {
         begin();
         this._setVal(slider, num.value);
@@ -263,7 +263,7 @@ export class Panels {
       if (this._readOnly()) return;
       const store = this._getStore();
       const cur = store?.current();
-      if (!cur) return;
+      if (!cur || !store.hasSmpl()) return;   // 只有框的帧没有体型参数可复位
       const fields = {};
       for (const { el, key, index } of this._shapeSliders) {
         fields[key] ??= cur[key].slice();
@@ -285,11 +285,6 @@ export class Panels {
     let editing = false;
     for (const id of ids) {
       const el = $(id);
-      el.addEventListener('focus', () => {
-        if (this._readOnly()) return;
-        const store = this._getStore();
-        if (store && store.current() && !editing) { store.beginEdit(); editing = true; }
-      });
       el.addEventListener('input', () => {
         if (this._readOnly()) return;
         const store = this._getStore();

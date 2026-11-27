@@ -10,14 +10,11 @@
 //  - right = up × front,构成右手系 {right, up, -front_view};这样相机沿 +front
 //    退开看向 target 时,屏幕上「右」= right、「上」= up,左右/上下拖拽方向一致。
 
-const UNIT = { X: [0, 0, 0], Y: [0, 0, 0], Z: [0, 0, 0] };
-UNIT.X = [1, 0, 0]; UNIT.Y = [0, 1, 0]; UNIT.Z = [0, 0, 1];
+const UNIT = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
 
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 export function axisVec(name) {
   const v = UNIT[name];
@@ -59,6 +56,3 @@ export function cameraPlacement(up, front, target, radius, tilt = 0.35) {
   const position = add(add(target, scale(fr.front, dist)), scale(fr.up, dist * tilt));
   return { position, up: fr.up.slice(), target: target.slice() };
 }
-
-// 工具导出(供需要时复用)。
-export const _internal = { cross, dot, sub, add, scale };

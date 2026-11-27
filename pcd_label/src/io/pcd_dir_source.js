@@ -3,16 +3,8 @@
 import { parseManifest, frameFileName } from './manifest.js';
 import { writeFileResilient } from '../../../label/src/io/dir_source.js';
 
-export function fsAccessSupported() {
-  return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
-}
-export async function pickDirectory() {
-  return window.showDirectoryPicker({ mode: 'readwrite' });
-}
-
-const ANNO_NAME = 'player_0.json';
 // 主标注(0 号人物)文件名;其余人物同目录 player_N.json(见 smpl_edit/person_files.js)。
-export const PRIMARY_ANNO = ANNO_NAME;
+export const PRIMARY_ANNO = 'player_0.json';
 
 export class PcdDirSource {
   constructor(dirHandle) { this._dir = dirHandle; this._manifest = null; }
@@ -30,18 +22,6 @@ export class PcdDirSource {
     const name = frameFileName(this._manifest.framePattern, i);
     const fh = await this._dir.getFileHandle(name);
     return fh.getFile();
-  }
-
-  async readAnnotation() {
-    try {
-      const fh = await this._dir.getFileHandle(ANNO_NAME);
-      return JSON.parse(await (await fh.getFile()).text());
-    } catch { return null; }
-  }
-
-  async saveAnnotation(obj) {
-    await writeFileResilient(this._dir, ANNO_NAME, JSON.stringify(obj, null, 2));
-    return ANNO_NAME;
   }
 
   // ── 多人物:按文件名读写/删除任意 json ──
@@ -66,13 +46,17 @@ export class PcdDirSource {
 
 // 不支持 File System Access 的浏览器(如 Firefox/Safari)的退化路径:用
 // <input webkitdirectory> 一次拿到整个目录的 FileList,全部 File 持有在内存里。
-// 接口与 PcdDirSource 对齐;保存无法原地写,退化为下载 player_0.json。
-function baseName(path) { const p = String(path); const i = p.lastIndexOf('/'); return i >= 0 ? p.slice(i + 1) : p; }
-
+// 接口与 PcdDirSource 对齐;保存无法原地写,退化为下载 player_N.json。
+// 只收所选目录的顶层文件(webkitRelativePath = "<dir>/<name>"),与 PcdDirSource 一致:
+// 子目录(如 bg/manifest.json、old/player_0.json)不探测,否则会按文件名覆盖顶层同名文件。
 export class FileListSource {
   constructor(fileList) {
     this._byName = new Map();
-    for (const f of Array.from(fileList ?? [])) this._byName.set(baseName(f.webkitRelativePath || f.name), f);
+    for (const f of Array.from(fileList ?? [])) {
+      const parts = String(f.webkitRelativePath || f.name).split('/');
+      if (parts.length > 2) continue;
+      this._byName.set(parts[parts.length - 1], f);
+    }
     this._manifest = null;
   }
 
@@ -89,15 +73,6 @@ export class FileListSource {
     if (!f) throw new Error(`缺少帧文件 ${name}`);
     return f;
   }
-
-  async readAnnotation() {
-    const f = this._byName.get(ANNO_NAME);
-    if (!f) return null;
-    try { return JSON.parse(await f.text()); } catch { return null; }
-  }
-
-  // 无原地写权限:下载 player_0.json。
-  async saveAnnotation(obj) { return this.writeJsonNamed(ANNO_NAME, obj); }
 
   // ── 多人物(只读源):读内存 FileList;写 = 下载;删 = 无法删盘,提示用户手动删 ──
   get canWrite() { return false; }

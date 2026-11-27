@@ -7,7 +7,6 @@
 import { axisVec, axisName, cameraPlacement, FRONT_OPTIONS } from '../../smpl_edit/view_frame.js';
 import { canvasNormToImage, ZOOM_MIN, ZOOM_MAX } from '../../smpl_render/view_zoom.js';
 
-export const MODES = ['A', 'B', 'C'];
 export const FREE_SPLIT = 0.6;   // 模式 A 中 3D 视角所占宽度
 export const FREE_AXES = ['X', '-X', 'Y', '-Y', 'Z', '-Z'];
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi));

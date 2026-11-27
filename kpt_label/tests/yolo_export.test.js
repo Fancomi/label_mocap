@@ -34,6 +34,16 @@ test('personToYoloLine：无框者用关键点包围盒补齐', () => {
   assert.ok(Math.abs(nums[2] - 0.40) < 1e-9);
 });
 
+test('personToYoloLine：零面积框按无框处理（用关键点包围盒补；无可见点 → null）', () => {
+  const kpts = Array.from({ length: 17 }, () => [0, 0, 0]);
+  kpts[0] = [20, 40, 2]; kpts[1] = [60, 120, 2];
+  const nums = personToYoloLine({ bbox: [10, 20, 30, 0], keypoints: kpts }, IMG, COCO17).split(' ').map(Number);
+  assert.ok(nums[3] > 0 && nums[4] > 0);
+  assert.ok(Math.abs(nums[1] - 0.40) < 1e-9);
+  const empty = Array.from({ length: 17 }, () => [0, 0, 0]);
+  assert.equal(personToYoloLine({ bbox: [10, 20, 0, 40], keypoints: empty }, IMG, COCO17), null);
+});
+
 test('personToYoloLine：无框且无可见点 → null', () => {
   const p = { bbox: null, keypoints: Array.from({ length: 17 }, () => [0, 0, 0]) };
   assert.equal(personToYoloLine(p, IMG, COCO17), null);

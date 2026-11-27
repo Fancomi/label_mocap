@@ -1,7 +1,6 @@
 // kpt_label/src/app.js
 // 2D 关键点标注器装配层（DOM/canvas 耦合，浏览器内验证）。
 import { orderedImageNames } from '../../label/src/io/image_order.js';
-import { isPortrait } from '../../label/src/io/source_loader.js';
 import { DirSource, fsAccessSupported, pickDirectory, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from '../../label/src/io/dir_source.js';
 import { isKptProject } from '../../label/src/io/anno_validate.js';
 import { getSkeleton } from './skeleton.js';
@@ -46,6 +45,11 @@ function eventToImage(ev) {
   const r = canvas.getBoundingClientRect();
   // canvas CSS 尺寸=绘制像素尺寸（无 DPR 缩放），rect 与像素一一对应。
   return screenToImg(ev.clientX - r.left, ev.clientY - r.top, xform());
+}
+// 编辑写入的坐标钳到图像内:letterbox 黑边上的点击/拖拽不能产出越界关键点或框
+// (YOLO 归一化坐标须在 [0,1],越界的标签文件会被 Ultralytics 丢弃)。命中测试仍用原坐标。
+function clampToImage([x, y]) {
+  return [Math.min(state.imgW, Math.max(0, x)), Math.min(state.imgH, Math.max(0, y))];
 }
 // 屏幕命中半径(px) → 图像像素半径（除以当前 scale）。
 function hitRadius(px = 8) { return px / xform().scale; }
@@ -108,7 +112,10 @@ function resetView() {
   state.zoom = ZOOM_MIN; state.cx = state.imgW / 2; state.cy = state.imgH / 2;
 }
 
+// 请求令牌:拖滑条/播放时 loadFrame 会重叠,解码可能乱序返回 → 只认最后一次请求。
+let frameReq = 0;
 async function loadFrame(idx) {
+  const req = ++frameReq;
   state.store.setFrame(idx);
   let bmp = null;
   if (state.video) { await state.video.seek(idx); bmp = state.video.videoEl; }
@@ -116,13 +123,20 @@ async function loadFrame(idx) {
     const f = state.images.get(idx);
     if (f) bmp = await createImageBitmap(f);
   }
+  if (req !== frameReq) { closeBitmap(bmp); return; }
+  if (state.bitmap !== bmp) closeBitmap(state.bitmap);   // 换下的 ImageBitmap 立即释放原生内存
   state.bitmap = bmp;
   state.armed = -1;
   fitCanvas();
   refresh();
 }
 
-async function mountImages(dirSource, cls) {
+function closeBitmap(bmp) {
+  if (typeof ImageBitmap !== 'undefined' && bmp instanceof ImageBitmap) bmp.close();
+}
+
+// 只读不改 state:目录无可用图像时抛错,调用方保持原数据不变。
+async function readImageSet(dirSource, cls) {
   const names = orderedImageNames({ cocoImages: null, availableNames: cls.imagePaths });
   const images = new Map();
   const metas = [];
@@ -134,14 +148,10 @@ async function mountImages(dirSource, cls) {
   }
   if (!metas.length) throw new Error('目录无可用图像');
   const first = await createImageBitmap(images.get(0));
-  state.imgW = first.width; state.imgH = first.height;
-  if (isPortrait({ width: state.imgW, height: state.imgH })) $('status').textContent = '竖拍图像：仍可标注（YOLO 归一化与方向无关）';
-  for (const m of metas) { m.width = state.imgW; m.height = state.imgH; }
-  state.images = images;
-  state.store = new KptStore({ images: metas, skeleton: 'coco17', nkpt: skel.names.length });
-  resetView();
-  $('frame-slider').max = String(metas.length - 1);
-  await loadFrame(0);
+  const width = first.width, height = first.height;
+  first.close();
+  for (const m of metas) { m.width = width; m.height = height; }
+  return { images, metas, width, height };
 }
 
 async function openDirectory() {
@@ -150,20 +160,22 @@ async function openDirectory() {
   const src = new DirSource(handle);
   const cls = await src.scan();
   if (cls.hasManifest) { $('status').textContent = '该目录是点云序列，请用 pcd 标注器'; return; }
-  setPlaying(false);
-  state.video?.dispose();
-  state.dirSource = src; state.video = null;
-  await mountImages(src, cls);
+  // 先读完新目录(图像 + 工程文件),成功后才替换 state:否则失败时保存会把原工程写进新目录。
+  const set = await readImageSet(src, cls);
   // 目录内若有本工具的工程文件，载入续标（fromJSON 往返保真）。
   const proj = await readProjectFile(src);
-  if (proj?.schema === 'kpt-label/v1') {
-    state.store = KptStore.fromJSON(proj, skel.names.length);
-    $('frame-slider').max = String(state.store.frameCount() - 1);
-    await loadFrame(0);
-    $('status').textContent = `已加载图像目录 + 续接工程（${PROJECT_FILE}）`;
-    return;
-  }
-  $('status').textContent = '已加载图像目录';
+  setPlaying(false);
+  state.video?.dispose();
+  state.dirSource = src; state.video = null; state.images = set.images;
+  state.imgW = set.width; state.imgH = set.height;
+  const resumed = proj?.schema === 'kpt-label/v1';
+  state.store = resumed
+    ? KptStore.fromJSON(proj, skel.names.length)
+    : new KptStore({ images: set.metas, skeleton: 'coco17', nkpt: skel.names.length });
+  resetView();
+  $('frame-slider').max = String(state.store.frameCount() - 1);
+  await loadFrame(0);
+  $('status').textContent = resumed ? `已加载图像目录 + 续接工程（${PROJECT_FILE}）` : '已加载图像目录';
 }
 
 // 直接按固定文件名读工程，不走 DirSource 的 SMPL 命名约定。
@@ -218,6 +230,7 @@ let drag = null;
 canvas.addEventListener('pointerdown', (ev) => {
   if (!state.store) return;
   const [ix, iy] = eventToImage(ev);
+  const [cx, cy] = clampToImage([ix, iy]);
   const r = hitRadius();
   if (ev.shiftKey) { drag = { kind: 'pan', x: ev.clientX, y: ev.clientY, cx: state.cx, cy: state.cy }; canvas.setPointerCapture(ev.pointerId); return; }
   const sel = state.store.selected();
@@ -233,7 +246,7 @@ canvas.addEventListener('pointerdown', (ev) => {
   if (state.mode === 'pose' && state.armed >= 0 && sel) {
     if (sel.keypoints[state.armed][2] === 0) {
       // 待标关节：点图放置，自动跳下一未标关节。
-      state.store.setKeypoint(state.armed, ix, iy, 2);
+      state.store.setKeypoint(state.armed, cx, cy, 2);
       state.armed = nextUnset(sel, state.armed);
     } else {
       // 已标关节被选中、却点到其命中范围外的空白 → 取消选中（不把点挪过去；挪点请直接拖该点）。
@@ -241,7 +254,7 @@ canvas.addEventListener('pointerdown', (ev) => {
     }
     refresh(); return;
   }
-  if (state.mode === 'bbox' && sel) { state.store.beginEdit(); drag = { kind: 'bbox', x0: ix, y0: iy }; canvas.setPointerCapture(ev.pointerId); return; }
+  if (state.mode === 'bbox' && sel) { state.store.beginEdit(); drag = { kind: 'bbox', x0: cx, y0: cy }; canvas.setPointerCapture(ev.pointerId); return; }
   const hid = hitPerson(state.store.persons(), [ix, iy], r);
   if (hid != null) { state.store.select(hid); state.armed = -1; refresh(); }
 });
@@ -255,7 +268,7 @@ canvas.addEventListener('pointermove', (ev) => {
     state.cy = drag.cy - (ev.clientY - drag.y) / s;
     clampView(); render(); return;
   }
-  const [ix, iy] = eventToImage(ev);
+  const [ix, iy] = clampToImage(eventToImage(ev));
   if (drag.kind === 'kpt') {
     if (!drag.moved && Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < 3) return;  // 阈值内只算点选不微调
     drag.moved = true;
@@ -353,8 +366,19 @@ function copyPrev() {
   else $('status').textContent = '仅空帧可复制，且前方需有已标注帧';
 }
 
+// 只有文本/数字输入框吞快捷键;进度条、复选框获得焦点时快捷键照常可用。
+function typingTarget(el) {
+  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(el.type);
+}
+
 window.addEventListener('keydown', (ev) => {
-  if (!state.store || ev.target.tagName === 'INPUT') return;
+  if (!state.store || typingTarget(ev.target)) return;
+  // 带修饰键的组合键留给浏览器(⌘/Ctrl+C 复制、⌘/Ctrl+S 另存…),唯一例外是 Ctrl/⌘+Z 撤销。
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && (ev.key === 'z' || ev.key === 'Z')) {
+    ev.preventDefault(); state.store.undo(); refresh(); return;
+  }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.key === ' ' || ev.code === 'Space') { ev.preventDefault(); setPlaying(!state.playing); return; }  // 空格随时暂停/播放
   if (ev.key === 'n' || ev.key === 'N') { state.store.addPerson(); state.armed = state.mode === 'pose' ? 0 : -1; refresh(); }
   else if (ev.key === 'Delete' || ev.key === 'Backspace') {
@@ -440,7 +464,10 @@ async function exportYolo() {
       const f = state.images?.get(idx);
       if (f) await state.dirSource.writeFile(`images/${im.split}/${im.file_name}`, f);
     }
-    $('status').textContent = '已导出 YOLO-pose 到目录（labels/ images/ dataset.yaml）';
+    // 视频源没有逐帧图像文件可写,只导出了 labels 与 yaml。
+    $('status').textContent = state.images
+      ? '已导出 YOLO-pose 到目录（labels/ images/ dataset.yaml）'
+      : '已导出 labels/ 与 dataset.yaml 到目录（视频源未导出图像，请自行抽帧放入 images/）';
   } else {
     const parts = [out.yaml, ...out.labelFiles.map((f) => `# ${f.path}\n${f.text}`)].join('\n\n');
     triggerDownload(new Blob([parts]), 'yolo_pose_labels.txt');

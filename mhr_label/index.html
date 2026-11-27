@@ -56,7 +56,9 @@
     .joint-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:3px; }
     #joint-grid button { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     #joint-grid button { font-size:10px; padding:4px 2px; } #joint-grid button.on { background:#0066cc; }
-    #right.disabled, #frame-card.disabled { opacity:.5; pointer-events:none; }
+    #joint-grid button.ik { outline:1px solid #2e9e60; }
+    .anno-timeline { display:flex; flex-direction:column; gap:3px; }
+    #right.disabled { opacity:.5; pointer-events:none; }
     #pose-rot-block[hidden], #hands-row[hidden] { display:none !important; }
     .kbd b { color:#2fd6e0; } .kbd div { margin:1px 0; }
     details summary { cursor:pointer; color:#8ab; margin:4px 0; }

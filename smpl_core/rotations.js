@@ -25,7 +25,7 @@ export function eulerXYZToQuat([rx, ry, rz]) {
   const qx = [Math.sin(rx / 2), 0, 0, Math.cos(rx / 2)];
   const qy = [0, Math.sin(ry / 2), 0, Math.cos(ry / 2)];
   const qz = [0, 0, Math.sin(rz / 2), Math.cos(rz / 2)];
-  return quatMultiply(qz, quatMultiply(qy, qx)); // intrinsic XYZ
+  return quatMultiply(qz, quatMultiply(qy, qx)); // R = Rz·Ry·Rx (extrinsic XYZ)
 }
 
 export function quatToEulerXYZ([x, y, z, w]) {

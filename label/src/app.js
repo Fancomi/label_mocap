@@ -81,6 +81,7 @@ let videoSource = null;
 let readOnly = false;
 let textureLoader = null;
 let currentTexture = null;
+let bgLoadSeq = 0;   // 图像底图请求序号:快速换帧时只采纳最后一次请求的结果
 let playing = false;
 let fps = 24;
 let lastTick = 0;
@@ -215,9 +216,8 @@ async function mountDataset({ background, hint = {} }) {
     // 多相机:视图相机(已含转正)= 标定内参 + 外参位姿,不猜主点。
     cam.configureForImage({ width: viewCfg.width, height: viewCfg.height, ...viewCfg.K });
   } else {
-    const dims = await resolveImageDims(info);
-    if (dims) cam.configureForImage(dims);
-    else cam.resetIntrinsics();
+    const dims = await resolveImageDims(info) ?? { width: FACTORY_META.image_w, height: FACTORY_META.image_h };
+    cam.configureForImage({ ...dims, fx: FACTORY_META.K.fx, fy: FACTORY_META.K.fy });
   }
   const pose = viewCfg ? viewCfg.pose : { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
   cam.setViewPose(pose);
@@ -502,14 +502,23 @@ async function showFrame(i) {
     else { await videoSource.seek(di); scene.setBackgroundTexture(videoSource.texture); }
   } else {
     const file = images.get(i);
-    if (file) {
+    const seq = ++bgLoadSeq;
+    const setTex = (tex) => {
+      if (currentTexture) currentTexture.dispose();
+      currentTexture = tex;
+      scene.setBackgroundTexture(tex);
+    };
+    if (!file) setTex(null);   // 本帧无图:不显示底图,不留上一帧的画面
+    else {
       const url = URL.createObjectURL(file);
       textureLoader ||= new THREE.TextureLoader();
       textureLoader.load(url, (tex) => {
         URL.revokeObjectURL(url);
-        if (currentTexture) currentTexture.dispose();
-        currentTexture = tex;
-        scene.setBackgroundTexture(tex);
+        if (seq !== bgLoadSeq) { tex.dispose(); return; }
+        setTex(tex);
+      }, undefined, () => {
+        URL.revokeObjectURL(url);
+        if (seq === bgLoadSeq) setTex(null);
       });
     }
   }
@@ -598,11 +607,15 @@ async function loadAnnotationJson(file) {
   if (!store) { setStatus('请先打开数据（目录/视频）'); return; }
   const raw = JSON.parse(await file.text());
   if (!isCocoDoc(raw)) { setStatus('该文件不是 SMPL 标注（COCO）格式，未加载'); return; }
+  const cur = persons.current();
+  if (persons.dirty(cur) && !window.confirm(`${personLabel(cur.id)} 有未保存的修改,用该 JSON 整份替换?`)) return;
+  const doc = new CocoDocument(raw);
+  // 先校验(体模型/相机数),失败时当前人物原样保留;applyDocConfig 只在校验通过后才改页面状态。
+  await applyDocConfig(doc);
   const at = store.currentFrame();   // 新 store 从 0 帧起，先记住当前帧再重建以保留
-  const p = persons.replaceStore(persons.currentId(), new AnnotationStore(new CocoDocument(raw)));
+  const p = persons.replaceStore(cur.id, new AnnotationStore(doc));
   watchStores();
   store = p.store;
-  await applyDocConfig(store.document());
   ui = new UIController({ readOnly, modes: editorModes });
   if (syncUI) ui.onChange(syncUI);
   $('slider').max = String(Math.max(0, store.frameCount() - 1));
@@ -682,13 +695,17 @@ function jumpMarked(dir) {
   showFrame(j);
 }
 
+// 无标定数据的相机基线。每次装载都从它出发:configureForImage 只覆盖给出的字段,
+// 不显式带上就会沿用上一个(标定)数据集的焦距/尺寸。
+const FACTORY_META = { K: { fx: 1850, fy: 1850, cx: 960, cy: 540 }, image_w: 1920, image_h: 1080 };
+
 function boot() {
   scene = new LabelScene($('c'));
-  cam = new CameraModes({ canvas: $('c'), meta: { K: { fx: 1850, fy: 1850, cx: 960, cy: 540 }, image_w: 1920, image_h: 1080 } });
+  cam = new CameraModes({ canvas: $('c'), meta: FACTORY_META });
   scene.setCamera(cam);
   cam.onSettled = () => onModeSwitched();   // 2D↔3D 动画结束:画布按目标模式重排(2D 留边/填满),框与手柄重画
   $('btn-open').addEventListener('click', (e) => {
-    if (!fsAccessSupported()) { $('dir-input').click(); return; }
+    if (!fsAccessSupported()) { if (confirmDiscard()) $('dir-input').click(); return; }
     e.stopPropagation();
     const m = $('open-menu'); m.hidden = !m.hidden;
   });
@@ -700,6 +717,8 @@ function boot() {
   });
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const m = $('open-menu'); if (m) m.hidden = true; } });
   // 加载失败:除提示外把场景复位成「明确空白」,避免半初始化的黑屏被当成卡死。
+  // 打开新数据会整体替换人物集合:有未保存修改先确认(与 mhr_label 一致)。
+  const confirmDiscard = () => !persons?.anyDirty() || window.confirm('当前数据有未保存的修改,确定打开其他数据?');
   const onLoadError = (e) => {
     if (e?.name === 'AbortError') return;
     setStatus(String(e?.message ?? e));
@@ -708,11 +727,13 @@ function boot() {
   };
   $('open-dir').addEventListener('click', () => {
     $('open-menu').hidden = true;
+    if (!confirmDiscard()) return;
     openDirectoryData().catch(onLoadError);
   });
   $('open-video').addEventListener('click', () => {
     $('open-menu').hidden = true;
     if (!videoOpenSupported()) { setStatus('当前浏览器不支持打开视频文件,请用 Chrome/Edge'); return; }
+    if (!confirmDiscard()) return;
     openVideoData().catch(onLoadError);
   });
   $('open-json').addEventListener('click', () => {
@@ -743,10 +764,12 @@ function boot() {
   personPanel = new PersonPanel({ host: $('person-panel'), onSelect: selectPerson, onAdd: addPerson, onRenumber: renumberCurrent, onRemove: removePerson });
   window.addEventListener('beforeunload', (e) => { if (persons?.anyDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
-  $('btn-undo').addEventListener('click', () => { if (store) { store.undo(); showFrame(store.currentFrame()); } });
+  // 拖拽中撤销会把半截事务的前快照压到撤销栈之下,原状态再也回不去(与 mhr_label 同一守卫)。
+  const undo = () => { if (store && !isDragging() && store.canUndo()) { store.undo(); showFrame(store.currentFrame()); } };
+  $('btn-undo').addEventListener('click', undo);
   // 快捷键:与 pcd_label / mhr_label 同一张表(smpl_edit/shortcuts.js)。
   const shortcutActions = {
-    undo: () => { store.undo(); showFrame(store.currentFrame()); },
+    undo,
     play: () => setPlaying(!playing),
     prevFrame: () => $('btn-prev').click(),
     nextFrame: () => $('btn-next').click(),

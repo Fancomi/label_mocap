@@ -91,14 +91,14 @@ export class PcdPanels {
     const commitTo = (degVals) => {
       if (this._readOnly()) return;
       const rot = this._getRotation(); const store = this._getStore();
-      if (!rot || !store || !store.current()) return;
+      if (!rot || !store || !store.hasSmpl()) return;
       const e = degVals.map((d) => (d || 0) * RAD);
       if (prefix === 'pose') { const ui = this._getUI(); if (!ui || ui.selectedJoint == null) return; rot.setJointEuler(ui.selectedJoint, e); }
       else rot.setRootEuler(e);
       store.applyFields(rot.toAxisAngle()); this._onEdit();
     };
     let editing = false;
-    const begin = () => { if (this._readOnly() || editing) return; const s = this._getStore(); if (s && s.current()) { s.beginEdit(); editing = true; } };
+    const begin = () => { if (this._readOnly() || editing) return; const s = this._getStore(); if (s && s.hasSmpl()) { s.beginEdit(); editing = true; } };
     const commit = () => { if (this._readOnly() || !editing) return; this._getStore().commitEdit(); editing = false; };
     for (const [numId, sliderId] of axes) {
       const num = $(numId), slider = $(sliderId);
@@ -127,7 +127,7 @@ export class PcdPanels {
       s.addEventListener('pointerdown', () => { this._activeDragEl = s; });
       s.addEventListener('input', () => {
         if (this._readOnly()) return;
-        const store = this._getStore(); if (!store || !store.current()) return;
+        const store = this._getStore(); if (!store || !store.hasSmpl()) return;
         if (!this._betaEditing) { store.beginEdit(); this._betaEditing = true; }
         store.applyFields({ betas: readBetas() }); this._onEdit();
       });
@@ -136,7 +136,7 @@ export class PcdPanels {
     }
     $('btn-beta-reset').addEventListener('click', () => {
       if (this._readOnly()) return;
-      const store = this._getStore(); if (!store || !store.current()) return;
+      const store = this._getStore(); if (!store || !store.hasSmpl()) return;
       for (let i = 0; i < 10; i++) $(`beta-${i}`).value = '0';
       store.beginEdit(); store.applyFields({ betas: Array(10).fill(0) }); store.commitEdit(); this._onEdit();
     });
@@ -148,8 +148,8 @@ export class PcdPanels {
     let editing = false;
     for (const id of ids) {
       const el = $(id);
-      el.addEventListener('focus', () => { if (this._readOnly()) return; const store = this._getStore(); if (store && store.current() && !editing) { store.beginEdit(); editing = true; } });
-      el.addEventListener('input', () => { if (this._readOnly()) return; const store = this._getStore(); if (!store || !store.current()) return; if (!editing) { store.beginEdit(); editing = true; } store.applyFields({ root_pos: readP() }); this._onEdit(); });
+      el.addEventListener('focus', () => { if (this._readOnly()) return; const store = this._getStore(); if (store && store.hasSmpl() && !editing) { store.beginEdit(); editing = true; } });
+      el.addEventListener('input', () => { if (this._readOnly()) return; const store = this._getStore(); if (!store || !store.hasSmpl()) return; if (!editing) { store.beginEdit(); editing = true; } store.applyFields({ root_pos: readP() }); this._onEdit(); });
       const commit = () => { if (this._readOnly() || !editing) return; this._getStore().commitEdit(); editing = false; };
       el.addEventListener('change', commit); el.addEventListener('blur', commit);
     }

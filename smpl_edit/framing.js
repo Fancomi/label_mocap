@@ -1,6 +1,6 @@
 // smpl_edit/framing.js
 // 取景纯逻辑:人体关节包围 + 「聚焦」相机摆位。无 DOM / 无 three.js。
-// F 键聚焦与视角重置都基于此。joints 为 Float32Array(24*3) 世界坐标。
+// F 键聚焦与视角重置都基于此。joints 为 Float32Array(nJoints*3) 世界坐标。
 const DIST_FACTOR = 2.4; // 距离 = radius * DIST_FACTOR,使人体充满又留余白
 
 // 人体 AABB 中心 + 包围半径(到中心的最大距离)。null/空返回 null。

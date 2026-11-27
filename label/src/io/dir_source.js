@@ -112,11 +112,6 @@ export class DirSource {
     return JSON.parse(await f.text());
   }
 
-  async imageFile(index) {
-    const p = this._cls?.imagePaths?.[index];
-    return p ? fileAt(this._dir, p) : null;
-  }
-
   // Match by file basename (not by sorted position): the COCO json's images[]
   // order is authoritative, so frame i's background is the file whose basename
   // equals the json entry's file_name basename. Returns null if not on disk.
@@ -128,16 +123,6 @@ export class DirSource {
 
   async videoFile() {
     return this._cls?.videoPath ? fileAt(this._dir, this._cls.videoPath) : null;
-  }
-
-  // In-place save: writes to jsonPath if it existed, else writeJsonPath (the
-  // sibling <dataItemName>.json at the parent root, or the diving path). Returns
-  // the path written, and pins jsonPath so the next save is in place.
-  async saveJson(obj) {
-    const target = this._cls?.jsonPath ?? this._cls?.writeJsonPath;
-    await this.writeFile(target, JSON.stringify(obj, null, 2));
-    if (this._cls) this._cls.jsonPath = target;
-    return target;
   }
 
   async writeFile(relPath, blob) {
