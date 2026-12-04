@@ -1,6 +1,10 @@
 // Freeze current model pose at pointer-down; solve every pointer update from that reference.
+// SMPL 腕踝两段链(无限位的 3 自由度球关节)用余弦定理解析解，精确且过伸、大角度极向量都稳定;
+// MHR(铰链 + rig 限位)及其余链走 ik_chain_solver 的数值求解，直接在模型原生参数内求解。
 import { endEffectorChain, upstreamChain } from './ik_chains.js';
 import { beginChainIK, solveChainIK } from './ik_chain_solver.js';
+import { solveTwoBoneIK, shortestArcQuat } from './ik_solver.js';
+import { mat3ToQuat, quatConjugate, quatMultiply, quatNormalize } from '../smpl_core/rotations.js';
 
 const sub = (a, b) => a.map((value, i) => value - b[i]);
 const add = (a, b) => a.map((value, i) => value + b[i]);
@@ -54,6 +58,61 @@ function endpointGuide(ref, target, worldPole) {
   return { index: 1, target: point, weight: 0.75 };
 }
 
+const m9 = (worldRot, i) => worldRot.slice(i * 9, i * 9 + 9);
+const isAnalyticLimb = chain => !chain.model && !chain.kind && chain.joints.length === 3;
+
+// 解析两段链的冻结参考:铰链轴 + 屈伸符号(防反关节)、肩/肘世界朝向、肩父系朝向。
+function beginAnalyticLimb(chain, joints, worldRot, parents) {
+  if (!joints || !worldRot || !parents) return null;
+  const [root, mid, end] = chain.joints.map(index => j3(joints, index));
+  const upper0 = sub(mid, root), lower0 = sub(end, mid);
+  const dir0 = norm(sub(end, root));
+  let hinge = cross(upper0, lower0);
+  if (len(hinge) < 1e-5) hinge = cross(upper0, [0, 1, 0]);
+  if (len(hinge) < 1e-5) hinge = cross(upper0, [1, 0, 0]);
+  hinge = norm(hinge);
+  const perp0 = norm(reject(upper0, dir0));
+  const sign = dot(perp0, cross(hinge, dir0)) >= 0 ? 1 : -1;
+  const parent = parents[chain.joints[0]];
+  return {
+    root, mid, end, upper0, lower0, hinge, sign, perp0,
+    shoulderWorld0: mat3ToQuat(m9(worldRot, chain.joints[0])),
+    elbowWorld0: mat3ToQuat(m9(worldRot, chain.joints[1])),
+    parentWorld: parent >= 0 ? mat3ToQuat(m9(worldRot, parent)) : [0, 0, 0, 1],
+  };
+}
+
+// 末端拖到 target:从冻结参考绝对求解，对参考世界朝向施加单次最短弧(不累积、无 twist 漂移)。
+function analyticLimbLocals(ref, target, userPole) {
+  const dir = norm(sub(target, ref.root));
+  let bend = null;
+  if (userPole) {
+    const proj = reject(sub(userPole, ref.root), dir);
+    if (len(proj) >= 1e-5) bend = norm(proj);
+  }
+  if (!bend) {
+    bend = cross(ref.hinge, dir);
+    if (len(bend) < 1e-5) bend = ref.perp0;
+    bend = scale(norm(bend), ref.sign);
+  }
+  const { mid, end } = solveTwoBoneIK({ root: ref.root, mid: ref.mid, end: ref.end, target, pole: bend });
+  const shoulderWorld = quatNormalize(quatMultiply(shortestArcQuat(ref.upper0, sub(mid, ref.root)), ref.shoulderWorld0));
+  const elbowWorld = quatNormalize(quatMultiply(shortestArcQuat(ref.lower0, sub(end, mid)), ref.elbowWorld0));
+  return [
+    quatNormalize(quatMultiply(quatConjugate(ref.parentWorld), shoulderWorld)),
+    quatNormalize(quatMultiply(quatConjugate(shoulderWorld), elbowWorld)),
+  ];
+}
+
+// 极向量:末端锁定，整条肢体绕(根→末端)轴刚性旋转，只改根关节。
+function analyticSwivelLocal(ref, worldPole) {
+  const dir = norm(sub(ref.end, ref.root));
+  const bend = reject(sub(worldPole, ref.root), dir);
+  if (len(bend) < 1e-6) return null;
+  const shoulderWorld = quatNormalize(quatMultiply(shortestArcQuat(ref.perp0, norm(bend)), ref.shoulderWorld0));
+  return quatNormalize(quatMultiply(quatConjugate(ref.parentWorld), shoulderWorld));
+}
+
 export class IKController {
   constructor({ getRotation, getStore, getLastJoints, getLastWorldRot, getSkeleton, getParents, getPoseJoints, onEdit }) {
     this._getRotation = getRotation;
@@ -98,13 +157,27 @@ export class IKController {
 
   beginDrag(chain) {
     const joints = this._getLastJoints(), worldRot = this._getLastWorldRot();
+    this._lastPoleWorld = null;
+    if (isAnalyticLimb(chain)) {
+      const analytic = beginAnalyticLimb(chain, joints, worldRot, this._getParents?.());
+      this._ref = analytic ? { chain, analytic } : null;
+      return;
+    }
     const state = beginChainIK(chain, joints, worldRot, this._getParents?.(),
       this._getRotation(), this._getStore().current?.() ?? {});
     this._ref = state ? { chain, state, limb: limbReference(chain, joints, worldRot) } : null;
-    this._lastPoleWorld = null;
   }
 
   endDrag() { this._ref = null; this._lastPoleWorld = null; }
+
+  _applyLocals(entries) {
+    const rotation = this._getRotation();
+    if (!rotation) return false;
+    for (const [slot, q] of entries) rotation.setJointQuat(slot, q);
+    this._getStore().applyFields(rotation.toAxisAngle());
+    this._onEdit();
+    return true;
+  }
 
   _solve(target, options) {
     const fields = solveChainIK(this._ref.state, target, options);
@@ -117,6 +190,11 @@ export class IKController {
   solveTo(target) {
     const ref = this._ref;
     if (!ref || !target.every(Number.isFinite)) return;
+    if (ref.analytic) {
+      const [shoulder, elbow] = analyticLimbLocals(ref.analytic, target, this.storedPole(ref.chain.name));
+      this._applyLocals([[ref.chain.bodyIdx[0], shoulder], [ref.chain.bodyIdx[1], elbow]]);
+      return;
+    }
     const guide = ref.limb && len(sub(target, ref.limb.end)) > 1e-7
       ? endpointGuide(ref.limb, target, this.storedPole(ref.chain.name)) : undefined;
     this._solve(target, { guide });
@@ -125,8 +203,15 @@ export class IKController {
   beginPoleDrag(chain) { this.beginDrag(chain); }
 
   solveToPole(worldPole) {
+    if (!worldPole.every(Number.isFinite)) return;
+    const analytic = this._ref?.analytic;
+    if (analytic) {
+      const shoulder = analyticSwivelLocal(analytic, worldPole);
+      if (shoulder && this._applyLocals([[this._ref.chain.bodyIdx[0], shoulder]])) this._lastPoleWorld = worldPole.slice();
+      return;
+    }
     const ref = this._ref?.limb;
-    if (!ref || !worldPole.every(Number.isFinite)) return;
+    if (!ref) return;
     const bend = reject(sub(worldPole, ref.root), ref.axis);
     const originalBend = reject(ref.upper, ref.axis);
     const across = len(originalBend);

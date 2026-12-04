@@ -37,7 +37,7 @@ The central design is a layered kernel that multiple apps consume. When changing
 - **`smpl_edit/`** — world-frame editing kernel, also DOM/three-agnostic where possible. Single sources of truth:
   - **Rotation = quaternion.** `rotation_state.js` holds root + 21 joint local quats; euler is an editable *view* with an anti-jump draft cache. Never make euler authoritative.
   - **Annotation = `AnnotationStore` over `CocoDocument`.** `coco_document.js` round-trips `player_0.json` with fidelity — it only mutates fields that were actually edited. Don't rewrite the whole document.
-  - IK is a **plug-in**: `ik_plugin.js#installIK(ctx)` wires `ik_controller`, `ik_chain_solver`, and `ik_chains` via dependency injection. The host app calls one line and stays IK-name-free; uninstall is clean. Add IK features inside the plugin, not in app code.
+  - IK is a **plug-in**: `ik_plugin.js#installIK(ctx)` wires `ik_controller`, `ik_chain_solver` (MHR + non-limb chains), `ik_solver` (SMPL analytic two-bone limbs), and `ik_chains` via dependency injection. The host app calls one line and stays IK-name-free; uninstall is clean. Add IK features inside the plugin, not in app code.
   - **Editing handles share one base**: `transform_handle.js` (TransformControls + proxy; camera/NDC/size/engaged plumbing) is extended by `root_handle`, `pose_gizmo`, `drag_handle`. The **world/self axis** choice lives in one `gizmo_space.js#GizmoSpace` instance injected into every handle (`space:`); `space_toggle.js` fills any `[data-space-toggle]` container with the buttons. New handles must extend `TransformHandle`, not talk to TransformControls directly.
   - Also: `joint_picker`, `gizmo_frame`, `view_frame`, `ui_controller`.
 

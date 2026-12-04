@@ -54,6 +54,24 @@ test('拖末端关节后,该末端世界坐标趋近 target', () => {
   assert.ok(err < 0.02, `腕命中误差 ${err}`);
 });
 
+test('SMPL 腕踝走解析解:可达目标精确命中，过伸时沿目标方向伸直', () => {
+  const { ik, joints } = harness();
+  const j = (i) => [joints()[i * 3], joints()[i * 3 + 1], joints()[i * 3 + 2]];
+  const chain = ik.chainFor(20);
+  const near = j(16).map((v, i) => v + [0.1, -0.1, 0.05][i]);
+  ik.beginDrag(chain); ik.solveTo(near); ik.endDrag();
+  assert.ok(Math.hypot(...j(20).map((v, i) => v - near[i])) < 1e-5);
+
+  const [s, e, w] = chain.joints.map(j);
+  const reach = Math.hypot(...e.map((v, i) => v - s[i])) + Math.hypot(...w.map((v, i) => v - e[i]));
+  const dir = [0.3, -0.8, 0.52].map((v, _, a) => v / Math.hypot(...a));
+  ik.beginDrag(chain); ik.solveTo(s.map((v, i) => v + dir[i] * reach * 1.5)); ik.endDrag();
+  const got = j(20).map((v, i) => v - s[i]), gotLen = Math.hypot(...got);
+  const angle = Math.acos(Math.min(1, got.reduce((sum, v, i) => sum + v * dir[i], 0) / gotLen));
+  assert.ok(angle < 1e-4, `过伸方向误差 ${angle} rad`);
+  assert.ok(Math.abs(gotLen - reach) < 1e-4);
+});
+
 test('endDrag 后 solveTo 无副作用(无参考则忽略)', () => {
   const { ik } = harness();
   ik.endDrag();
