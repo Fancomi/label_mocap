@@ -23,21 +23,21 @@ import { decodeXYZ } from './scene/point_cloud_decode.js';
 import { decodePngFile } from './io/png_pixels.js';
 import { PcdDirSource, FileListSource, PRIMARY_ANNO, downloadJson } from './io/pcd_dir_source.js';
 import { BackgroundLoop } from './io/background_loop.js';
-import { FRONT_OPTIONS, viewFrame, axisName } from '../../smpl_edit/view_frame.js';
+import { FRONT_OPTIONS, viewFrame, axisName } from '../../smpl_core/view_frame.js';
 import { Viewport } from '../../smpl_edit/viewport.js';
 import { ViewportManager } from '../../smpl_edit/viewport_manager.js';
-import { focusTarget, bodyBounds, centerDelta } from '../../smpl_edit/framing.js';
-import { fsAccessSupported, pickDirectory, jsonOpenSupported, pickJsonFile } from '../../label/src/io/dir_source.js';
-import { isCocoDoc } from '../../label/src/io/anno_validate.js';
+import { focusTarget, bodyBounds, centerDelta } from '../../smpl_core/framing.js';
+import { fsAccessSupported, pickDirectory, jsonOpenSupported, pickJsonFile } from '../../smpl_io/dir_source.js';
+import { isCocoDoc } from '../../smpl_io/anno_validate.js';
 import { AnnoTimeline } from '../../smpl_edit/anno_timeline.js';
 import { PersonPanel } from '../../smpl_edit/person_panel.js';
 import { findMarked, countMarked, markedSummary } from '../../smpl_edit/frame_marks.js';
 import { personLabel, discoverPersons } from '../../smpl_edit/person_files.js';
-import { loadPersonSet, addEmptyPerson, renumberPerson, savePersonSet, parsePersonId, probeAnnotation } from '../../smpl_edit/person_io.js';
+import { loadPersonSet, addEmptyPerson, renumberPerson, savePersonSet, parsePersonId, probeAnnotation, padImages } from '../../smpl_edit/person_io.js';
 
 const $ = (id) => document.getElementById(id);
 const setStatus = (t) => { $('status').textContent = t; };
-const MODEL_URL = new URL('../../smpl_web_viewer/public/models/smpl_neutral.meta.json', import.meta.url);
+const MODEL_URL = new URL('../../assets/models/smpl_neutral.meta.json', import.meta.url);
 
 let model = null, scene = null, cam = null, store = null;
 // 多人物:persons 持有全部人物(各自 store/undo);store 恒指向当前人物的 store。
@@ -54,7 +54,7 @@ let syncUI = null, syncHooks = [], dragGuards = [], engageGuards = [];
 let mgr = null;
 let placeBordersAndCaps = () => {}; // boot2 赋值;onActiveChange 可在赋值前安全调(占位)
 const camConsumers = []; // active 视口切换时,把新相机推给各交互组件(运行时填充)
-let playing = false, fps = 10, lastTick = 0, acc = 0;
+let playing = false, fps = 10, lastTick = 0, acc = 0, framePending = false;
 // 坐标轴(上轴/前轴)只影响观察者相机,不旋转点云/SMPL。AXIS_TO_IDX 给「高度配色」用。
 let axisUp = 'Z', axisFront = 'X';
 const AXIS_TO_IDX = { X: 0, Y: 1, Z: 2 };
@@ -187,16 +187,21 @@ async function showFrame(i) {
   // 进度条时 showFrame 会重叠调用,先发起的旧帧可能后返回 —— 若不加闸,旧帧会覆盖新帧的
   // 人体可见性/网格,表现为「人偶尔丢失」和「人体与点云不是同一帧(串位)」。只认最后一次请求。
   const token = ++frameToken;
-  store.setFrame(i);
   $('slider').value = String(i);
   timeline?.setCurrent(i);
   $('frame-info').textContent = `${i + 1} / ${store.frameCount()}`; // 1-based 显示;内部仍 0-based(对齐不变)
-  const a = store.hasSmpl() ? store.current() : null;   // 只有框的帧:无人体可画
   // 先把点云解码完(async)，再与 mesh 写入同一同步块——两者下一帧 rAF 一起出现，消除“一快一慢”。
   let decoded = null, err = null;
   try { decoded = await renderPointCloud(i); } catch (e) { err = e; }
   if (token !== frameToken) return;   // 已有更新的帧请求 → 本次结果作废(不碰场景、不报状态)
-  if (err) setStatus(`点云解码失败: ${err}`);
+  // 换帧放在解码之后、与姿态状态同一同步块:解码期间的面板/手柄编辑仍落在画面上那一帧,
+  // 不会把旧帧的姿态写进新帧。
+  store.setFrame(i);
+  const a = store.hasSmpl() ? store.current() : null;   // 只有框的帧:无人体可画
+  if (err) {
+    setStatus(`点云解码失败: ${err}`);
+    scene.pointCloud.setData(null); lastDecoded = null;   // 不把上一帧的点云留在新帧的人体下面
+  }
   // 同步提交：mesh + 点云一起写，确保同帧渲染。
   if (a) {
     rotation = RotationState.fromAxisAngle({ root_rota: a.root_rota, body_pose: a.body_pose });
@@ -328,6 +333,8 @@ function commitPersons(loaded) {
 }
 
 const isDragging = () => dragGuards.some((g) => g.isDragging());
+// 拖拽中撤销会把半截事务的前快照压到撤销栈之下(与 label / mhr_label 同一守卫)。
+const undo = () => { if (store && !isDragging() && store.canUndo()) { store.undo(); showFrame(store.currentFrame()); } };
 
 // 切换/新建/改号/删除人物后的公共收尾:store 指向新的当前人物,停在原帧重绘。
 async function afterPersonChange(msg) {
@@ -428,22 +435,13 @@ async function loadAnnotationJson(file) {
   const pr = probeAnnotation(raw, manifest.frameCount);
   if (!pr.ok) { setStatus(`未加载 ${file.name}: ${pr.reason}`); return; }
   const at = store.currentFrame();   // 新 store 从 0 帧起，先记住当前帧再重建以保留
-  const p = persons.replaceStore(persons.currentId(), new AnnotationStore(new CocoDocument(padImagesTo(raw, manifest.frameCount))));
+  const p = persons.replaceStore(persons.currentId(), new AnnotationStore(new CocoDocument(padImages(raw, manifest.frameCount))));
   store = p.store;
   ui = new UIController({ modes: ['root', 'pose', 'beta'] });
   if (syncUI) ui.onChange(syncUI);
   $('slider').max = String(Math.max(0, store.frameCount() - 1));
   await showFrame(Math.min(at, store.frameCount() - 1));
   setStatus(`已加载标注 JSON（${file.name}）到 ${plabel(p.id)} — 保存写回 ${p.path}${pr.note ? ` · ℹ ${pr.note}` : ''}`);
-}
-
-// images 少于序列帧数时末尾补空帧(新 id 接在最大 id 之后),与 person_io 的目录载入一致。
-function padImagesTo(raw, frameCount) {
-  if (raw.images.length >= frameCount) return raw;
-  let next = raw.images.reduce((m, im) => Math.max(m, Number(im.id) || 0), -1) + 1;
-  const images = [...raw.images];
-  while (images.length < frameCount) images.push({ id: next++ });
-  return { ...raw, images };
 }
 
 // 重置:丢弃全部人物的未保存修改(含新建/改号/删除),从目录重读。
@@ -520,7 +518,7 @@ function boot() {
     }
   });
   $('speed').addEventListener('input', (e) => { fps = +e.target.value; $('speed-val').textContent = `${fps} fps`; });
-  $('btn-undo').addEventListener('click', () => { if (store) { store.undo(); showFrame(store.currentFrame()); } });
+  $('btn-undo').addEventListener('click', undo);
   $('btn-save').addEventListener('click', () => saveAnnotation().catch((e) => setStatus(String(e))));
   $('btn-load-json').addEventListener('click', () => {
     if (!store) { setStatus('请先打开序列目录'); return; }
@@ -670,7 +668,7 @@ function boot2() {
 
   // 快捷键:与 label / mhr_label 同一张表(smpl_edit/shortcuts.js)。
   const shortcutActions = {
-    undo: () => { store.undo(); showFrame(store.currentFrame()); },
+    undo,
     play: () => setPlaying(!playing),
     prevFrame: () => $('btn-prev').click(),
     nextFrame: () => $('btn-next').click(),
@@ -683,7 +681,8 @@ function boot2() {
       vp.resetOrientation(b ? b.center : undefined, b ? b.radius : undefined);
     },
   };
-  bindShortcuts({ actions: shortcutActions, enabled: (a) => !!store && (a === 'play' || a === 'undo' || !isDragging()) });
+  // 拖拽进行中一律不响应快捷键:播放/撤销会在半截事务中途换帧或回滚。
+  bindShortcuts({ actions: shortcutActions, enabled: () => !!store && !isDragging() });
   document.querySelector('#kbd-hint .kbd-hint-body').innerHTML = shortcutHintHtml(shortcutActions, [
     '<b>📌</b> 跟随：开启即居中(同 F)，切帧持续居中', '<b>⊙</b> 锁定为重置视角(侧/正)', '<span class="kbd-hint-note">点击视口设为当前视口(滚轮缩放鼠标所在视口)</span>']);
 
@@ -785,7 +784,13 @@ function boot4() {
     if (playing && store && store.frameCount() > 0) {
       acc += now - lastTick;
       const interval = 1000 / fps;
-      if (acc >= interval) { acc %= interval; const next = (store.currentFrame() + 1) % store.frameCount(); showFrame(next); }
+      // 上一帧还在解码就不发下一帧:否则解码慢于帧间隔时每次结果都被新请求作废,画面不再刷新。
+      if (acc >= interval && !framePending) {
+        acc %= interval;
+        const next = (store.currentFrame() + 1) % store.frameCount();
+        framePending = true;
+        showFrame(next).finally(() => { framePending = false; });
+      }
     }
     lastTick = now;
     const gizmoBusy = engageGuards.some((g) => g.isEngaged());

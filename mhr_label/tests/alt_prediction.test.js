@@ -8,12 +8,12 @@ test('finds sam3d_<camera>_pred.json files only', () => {
 });
 
 test('predictionFields copies body keys of that frame, nothing else', () => {
-  const idx = indexPrediction({ annotations: [{ image_id: 5, root_pos: [1, 2, 3], root_rota: [0, 0, 0], mhr_pose: [1], bbox: [1, 1, 1, 1], source: {} }] });
+  const idx = indexPrediction({ images: [{ id: 9 }, { id: 5 }], annotations: [{ image_id: 5, root_pos: [1, 2, 3], root_rota: [0, 0, 0], mhr_pose: [1], bbox: [1, 1, 1, 1], source: {} }] });
   const keys = ['root_pos', 'root_rota', 'mhr_pose'];
-  const f = predictionFields(idx, 5, keys);
+  const f = predictionFields(idx, 1, keys);
   assert.deepEqual(Object.keys(f), keys);
   f.root_pos[0] = 9;
-  assert.equal(idx.get(5).root_pos[0], 1, 'returns copies');
-  assert.equal(predictionFields(idx, 6, keys), null);
-  assert.equal(predictionFields(idx, 5, [...keys, 'mhr_shape']), null);
+  assert.equal(idx.get(1).root_pos[0], 1, 'returns copies');
+  assert.equal(predictionFields(idx, 0, keys), null);
+  assert.equal(predictionFields(idx, 1, [...keys, 'mhr_shape']), null);
 });

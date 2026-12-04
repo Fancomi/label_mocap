@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PerspectiveCamera, Texture, Vector2, Vector3 } from '../../smpl_web_viewer/public/vendor/three.module.js';
-import { CameraRig } from '../../smpl_edit/camera_rig.js';
+import { PerspectiveCamera, Texture, Vector2, Vector3 } from '../../assets/vendor/three.module.js';
+import { CameraRig } from '../../smpl_core/camera_rig.js';
 import { canvasNormToImage } from '../../smpl_render/view_zoom.js';
 import { layoutRects, letterbox, bestGrid, hitRect, FREE_SPLIT, defaultFreeAxes, freeAxisPlacement,
   freeFrontOptions, alignedWindow, alignedZoomMin, zoomAlignedAt, alignedImageOffset, applyAlignedProjection } from '../src/layout.js';

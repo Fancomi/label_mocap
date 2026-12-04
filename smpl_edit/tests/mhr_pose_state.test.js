@@ -6,7 +6,7 @@ import { createMhrBody } from '../../smpl_core/body_model.js';
 import { quatMultiply, quatConjugate, mat3ToQuat, eulerXYZToQuat } from '../../smpl_core/rotations.js';
 import { createPoseState } from '../pose_state.js';
 
-const model = await loadModelFromFiles(new URL('../../smpl_web_viewer/public/models/mhr_lod1.meta.json', import.meta.url),
+const model = await loadModelFromFiles(new URL('../../assets/models/mhr_lod1.meta.json', import.meta.url),
   async (u) => new Uint8Array(await readFile(u)));
 const body = createMhrBody(model);
 const k = (name) => body.poseJoints.indexOf(body.jointNames.indexOf(name));

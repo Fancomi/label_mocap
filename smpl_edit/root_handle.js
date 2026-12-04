@@ -16,7 +16,7 @@ export class RootHandle extends TransformHandle {
         if (!rot) return;
         const q = this._proxy.quaternion;
         rot.setRootQuat([q.x, q.y, q.z, q.w]);
-        this._getStore().applyFields(rot.toAxisAngle());
+        this._getStore().applyFields({ root_rota: rot.editedFields(this._getStore().current()).root_rota });
       } else {
         const p = this._proxy.position;
         this._getStore().applyFields({ root_pos: [p.x, p.y, p.z] });

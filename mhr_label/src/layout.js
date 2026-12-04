@@ -4,7 +4,7 @@
 //   'B' 纯二维:各相机的对齐视频平铺(两相机 = 左右并排)
 //   'C' 聚焦:只显示一个相机的对齐视频
 // 矩形 { name, kind: 'free'|'aligned', camId, x, y, w, h },归一化 [0,1],原点左上。
-import { axisVec, axisName, cameraPlacement, FRONT_OPTIONS } from '../../smpl_edit/view_frame.js';
+import { axisVec, axisName, cameraPlacement, FRONT_OPTIONS } from '../../smpl_core/view_frame.js';
 import { canvasNormToImage, ZOOM_MIN, ZOOM_MAX } from '../../smpl_render/view_zoom.js';
 
 export const FREE_SPLIT = 0.6;   // 模式 A 中 3D 视角所占宽度

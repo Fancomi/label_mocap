@@ -67,6 +67,9 @@ export class TransformHandle {
       this._helper.visible = true;
       this._tc.enabled = true;
     } else {
+      // 拖拽中被收起(播放/切模式):先按松手结束,发出 mouseUp → 宿主 commitEdit。
+      // 否则 TC 停用后收不到 pointerup,dragging 卡在 true,下一次按下也被它吞掉。
+      if (this._tc.dragging) this._tc.pointerUp({ button: 0 });
       if (this._tc.object) this._tc.detach();
       this._helper.visible = false;
       this._tc.enabled = false;

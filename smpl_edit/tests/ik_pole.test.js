@@ -11,7 +11,7 @@ import { RotationState } from '../rotation_state.js';
 import { IKController } from '../ik_controller.js';
 
 const model = await loadModelFromFiles(
-  new URL('../../smpl_web_viewer/public/models/smpl_neutral.meta.json', import.meta.url),
+  new URL('../../assets/models/smpl_neutral.meta.json', import.meta.url),
   async (u) => new Uint8Array(await readFile(u)));
 
 function harness() {

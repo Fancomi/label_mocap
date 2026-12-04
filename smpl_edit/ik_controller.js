@@ -181,7 +181,7 @@ export class IKController {
 
     rot.setJointQuat(ref.chain.bodyIdx[0], shoulderLocal);
     rot.setJointQuat(ref.chain.bodyIdx[1], elbowLocal);
-    this._getStore().applyFields(rot.toAxisAngle());
+    this._getStore().applyFields(rot.editedFields(this._getStore().current()));
     this._onEdit();
   }
 
@@ -214,7 +214,7 @@ export class IKController {
 
     rot.setJointQuat(ref.chain.bodyIdx[0], shoulderLocal); // 只改根关节;肘/腕不动
     this._lastPoleWorld = worldPole.slice();
-    this._getStore().applyFields(rot.toAxisAngle());
+    this._getStore().applyFields(rot.editedFields(this._getStore().current()));
     this._onEdit();
   }
 

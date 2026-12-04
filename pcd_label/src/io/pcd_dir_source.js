@@ -1,7 +1,7 @@
 // pcd_label/src/io/pcd_dir_source.js
 // 单序列目录：含 manifest.json + frame_%06d.png（+ 可选 player_N.json 标注,每人一个文件）。
 import { parseManifest, frameFileName } from './manifest.js';
-import { writeFileResilient } from '../../../label/src/io/dir_source.js';
+import { writeFileResilient } from '../../../smpl_io/dir_source.js';
 
 // 主标注(0 号人物)文件名;其余人物同目录 player_N.json(见 smpl_edit/person_files.js)。
 export const PRIMARY_ANNO = 'player_0.json';

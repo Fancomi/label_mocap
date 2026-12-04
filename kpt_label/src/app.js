@@ -1,15 +1,15 @@
 // kpt_label/src/app.js
 // 2D 关键点标注器装配层（DOM/canvas 耦合，浏览器内验证）。
-import { orderedImageNames } from '../../label/src/io/image_order.js';
-import { DirSource, fsAccessSupported, pickDirectory, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from '../../label/src/io/dir_source.js';
-import { isKptProject } from '../../label/src/io/anno_validate.js';
+import { orderedImageNames } from '../../smpl_io/image_order.js';
+import { DirSource, fsAccessSupported, pickDirectory, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from '../../smpl_io/dir_source.js';
+import { isKptProject } from '../../smpl_io/anno_validate.js';
 import { getSkeleton } from './skeleton.js';
 import { KptStore } from './kpt_store.js';
 import { resizeBboxByCorner, normRect } from './bbox_geom.js';
 import { hitKeypoint, hitBboxCorner, hitPerson } from './hit_test.js';
 import { drawImage, drawPersons } from './render.js';
 import { BodyDiagram } from './body_diagram.js';
-import { VideoFrames } from './video_frames.js';
+import { VideoSource, fpsNote } from '../../smpl_io/video_source.js';
 import { buildExport } from './yolo_export.js';
 import { transform, clampCenter, screenToImg, zoomAt, ZOOM_MIN } from './viewport.js';
 import { installRecorder } from '../../smpl_render/recorder.js';
@@ -17,6 +17,15 @@ import { installRecorder } from '../../smpl_render/recorder.js';
 const $ = (id) => document.getElementById(id);
 const skel = getSkeleton('coco17');
 const PROJECT_FILE = 'kpt_label_project.json';   // 工程文件（可载入续标）；区别于 export 的单向产物
+// YOLO-pose 导出目录(自带 dataset.yaml)。与源图分开:导出的图像副本绝不能再被当成数据帧读回。
+const EXPORT_DIR = 'yolo_pose/';
+// 扫描时跳过:本工具的导出目录;旧版导出直接写在根下的 images/{train,val}、labels/(根下有 dataset.yaml 为标志)。
+const LEGACY_EXPORT_DIRS = ['images/train/', 'images/val/', 'labels/'];
+async function scanSource(src, opts = {}) {
+  await src.scan({ ...opts, skipDirs: [EXPORT_DIR] });
+  const legacy = src.paths.includes('dataset.yaml');
+  return legacy ? src.scan({ ...opts, skipDirs: [EXPORT_DIR, ...LEGACY_EXPORT_DIRS] }) : src.classification;
+}
 
 const state = {
   store: null, dirSource: null, video: null, images: null /* Map<idx,File> */,
@@ -136,16 +145,21 @@ function closeBitmap(bmp) {
 }
 
 // 只读不改 state:目录无可用图像时抛错,调用方保持原数据不变。
-async function readImageSet(dirSource, cls) {
-  const names = orderedImageNames({ cocoImages: null, availableNames: cls.imagePaths });
+// projImages(续标工程的 images[]):按 file_name 逐帧找图,帧序以工程为准;缺图的帧报出来而不是错位。
+async function readImageSet(dirSource, cls, projImages = null) {
+  const names = projImages
+    ? projImages.map((im) => im.file_name)
+    : orderedImageNames({ cocoImages: null, availableNames: cls.imagePaths });
   const images = new Map();
   const metas = [];
+  const missing = [];
   for (let i = 0; i < names.length; i++) {
     const f = await dirSource.imageFileByName(names[i]);
-    if (!f) continue;
-    images.set(metas.length, f);
+    if (!f) { if (projImages) missing.push(names[i]); else continue; }
+    else images.set(metas.length, f);
     metas.push({ file_name: names[i], width: 0, height: 0 });
   }
+  if (missing.length) throw new Error(`工程里 ${missing.length} 帧的图像不在目录中(如 ${missing[0]}),未打开`);
   if (!metas.length) throw new Error('目录无可用图像');
   const first = await createImageBitmap(images.get(0));
   const width = first.width, height = first.height;
@@ -158,12 +172,12 @@ async function openDirectory() {
   if (!fsAccessSupported()) { $('status').textContent = '浏览器不支持目录访问，请用 Chrome/Edge'; return; }
   const handle = await pickDirectory();
   const src = new DirSource(handle);
-  const cls = await src.scan();
+  const cls = await scanSource(src);
   if (cls.hasManifest) { $('status').textContent = '该目录是点云序列，请用 pcd 标注器'; return; }
-  // 先读完新目录(图像 + 工程文件),成功后才替换 state:否则失败时保存会把原工程写进新目录。
-  const set = await readImageSet(src, cls);
-  // 目录内若有本工具的工程文件，载入续标（fromJSON 往返保真）。
+  // 先读完新目录(工程文件 + 图像),成功后才替换 state:否则失败时保存会把原工程写进新目录。
+  // 目录内若有本工具的工程文件，载入续标（fromJSON 往返保真），图像按工程 images[] 的 file_name 对齐。
   const proj = await readProjectFile(src);
+  const set = await readImageSet(src, cls, proj?.schema === 'kpt-label/v1' ? proj.images : null);
   setPlaying(false);
   state.video?.dispose();
   state.dirSource = src; state.video = null; state.images = set.images;
@@ -194,9 +208,9 @@ async function openVideo() {
   let dir = null;
   if (fsAccessSupported()) {
     $('status').textContent = '请选择用于读写标注的文件夹（可选视频所在目录）';
-    try { dir = new DirSource(await pickDirectory()); await dir.scan(); } catch { dir = null; }
+    try { dir = new DirSource(await pickDirectory()); await scanSource(dir); } catch { dir = null; }
   }
-  const vf = await new VideoFrames(file).ready();
+  const vf = await new VideoSource(file).ready();   // 原生帧率实测,帧名 frame_%06d 才对得上真实帧号
   state.video?.dispose();
   state.video = vf; state.images = null; state.dirSource = dir;
   state.imgW = vf.width; state.imgH = vf.height;
@@ -210,7 +224,7 @@ async function openVideo() {
   resetView();
   $('frame-slider').max = String(state.store.frameCount() - 1);
   await loadFrame(0);
-  $('status').textContent = dir ? `已加载视频（${n} 帧）+ 可原地保存` : `已加载视频（${n} 帧，无目录权限，保存将下载）`;
+  $('status').textContent = (dir ? `已加载视频（${n} 帧）+ 可原地保存` : `已加载视频（${n} 帧，无目录权限，保存将下载）`) + fpsNote(vf);
 }
 
 $('stage').addEventListener('wheel', (ev) => {
@@ -457,17 +471,17 @@ async function exportYolo() {
   const doc = state.store.serialize();
   const out = buildExport(doc, skel, { valRatio });
   if (state.dirSource) {
-    for (const lf of out.labelFiles) await state.dirSource.writeFile(lf.path, new Blob([lf.text]));
-    await state.dirSource.writeFile('dataset.yaml', new Blob([out.yaml]));
+    for (const lf of out.labelFiles) await state.dirSource.writeFile(EXPORT_DIR + lf.path, new Blob([lf.text]));
+    await state.dirSource.writeFile(EXPORT_DIR + 'dataset.yaml', new Blob([out.yaml]));
     for (let idx = 0; idx < out.images.length; idx++) {
       const im = out.images[idx];
       const f = state.images?.get(idx);
-      if (f) await state.dirSource.writeFile(`images/${im.split}/${im.file_name}`, f);
+      if (f) await state.dirSource.writeFile(`${EXPORT_DIR}images/${im.split}/${im.file_name}`, f);
     }
     // 视频源没有逐帧图像文件可写,只导出了 labels 与 yaml。
     $('status').textContent = state.images
-      ? '已导出 YOLO-pose 到目录（labels/ images/ dataset.yaml）'
-      : '已导出 labels/ 与 dataset.yaml 到目录（视频源未导出图像，请自行抽帧放入 images/）';
+      ? `已导出 YOLO-pose 到 ${EXPORT_DIR}（labels/ images/ dataset.yaml）`
+      : `已导出 labels/ 与 dataset.yaml 到 ${EXPORT_DIR}（视频源未导出图像，请自行抽帧放入 ${EXPORT_DIR}images/）`;
   } else {
     const parts = [out.yaml, ...out.labelFiles.map((f) => `# ${f.path}\n${f.text}`)].join('\n\n');
     triggerDownload(new Blob([parts]), 'yolo_pose_labels.txt');

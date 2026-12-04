@@ -52,9 +52,9 @@ export class MhrPoseState {
   editableChannels(k) { return this._channels[k].map((c) => c.ch); }
 
   getRootQuat() { return this._rootQ; }
-  setRootQuat(q) { this._rootQ = q; this._draftRoot = null; }
+  setRootQuat(q) { this._rootQ = q; this._rootTouched = true; this._draftRoot = null; }
   getRootEuler() { return this._draftRoot ?? quatToEulerXYZ(this._rootQ); }
-  setRootEuler(e) { this._rootQ = eulerXYZToQuat(e); this._draftRoot = e.slice(); }
+  setRootEuler(e) { this._rootQ = eulerXYZToQuat(e); this._rootTouched = true; this._draftRoot = e.slice(); }
 
   _localQuat(j) { return mhrLocalQuat(this._model, j, this._pose); }
 
@@ -119,5 +119,13 @@ export class MhrPoseState {
 
   toAxisAngle() {
     return { root_rota: quatToAxisAngle(this._rootQ), mhr_pose: this._pose.slice() };
+  }
+
+  // 与 RotationState#editedFields 同一接口。mhr_pose 本身就是权威参数(无四元数往返),整份写回不失真;
+  // root_rota 只在整体朝向被改过时写。
+  editedFields() {
+    const out = { mhr_pose: this._pose.slice() };
+    if (this._rootTouched) out.root_rota = quatToAxisAngle(this._rootQ);
+    return out;
   }
 }

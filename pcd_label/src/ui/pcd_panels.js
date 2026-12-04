@@ -1,5 +1,5 @@
 // pcd_label/src/ui/pcd_panels.js
-// 数值/滑杆读出 + 编辑面板。裁剪自 label/src/ui/panels.js：去掉相机内参与 bbox。
+// 数值/滑杆读出 + 编辑面板。裁剪自 smpl_edit/panels.js：去掉相机内参与 bbox。
 import { JOINT_NAMES } from '../../../smpl_core/joint_names.js';
 
 const $ = (id) => document.getElementById(id);
@@ -95,7 +95,7 @@ export class PcdPanels {
       const e = degVals.map((d) => (d || 0) * RAD);
       if (prefix === 'pose') { const ui = this._getUI(); if (!ui || ui.selectedJoint == null) return; rot.setJointEuler(ui.selectedJoint, e); }
       else rot.setRootEuler(e);
-      store.applyFields(rot.toAxisAngle()); this._onEdit();
+      store.applyFields(rot.editedFields(store.current())); this._onEdit();
     };
     let editing = false;
     const begin = () => { if (this._readOnly() || editing) return; const s = this._getStore(); if (s && s.hasSmpl()) { s.beginEdit(); editing = true; } };

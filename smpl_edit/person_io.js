@@ -25,7 +25,7 @@ export function probeAnnotation(raw, frameCount = null) {
 
 // 帧轴补齐到 frameCount:images 少于序列帧数时在末尾补空帧(新 id 接在最大 id 之后),
 // 使所有人物共用序列的完整帧轴(进度条覆盖全部点云帧)。只补 images,不动 annotations。
-function padImages(raw, frameCount) {
+export function padImages(raw, frameCount) {
   if (frameCount == null || raw.images.length >= frameCount) return raw;
   let next = raw.images.reduce((m, im) => Math.max(m, Number(im.id) || 0), -1) + 1;
   const images = [...raw.images];
@@ -100,8 +100,8 @@ export async function loadPersonSet({ paths, primaryPath, readJson, fallbackRaw,
 // 新建一个空人物(帧轴照抄当前人物),编号取 nextId,切为当前并对齐到 frame。
 export function addEmptyPerson(persons, primaryPath, frame) {
   const id = persons.nextId();
-  const base = persons.current().store.document().serialize();
-  const store = new AnnotationStore(new CocoDocument(emptyDocLike(base)));
+  // 只需帧轴/类别/info/cameras:直接取原文档头,不为此序列化整份标注。
+  const store = new AnnotationStore(new CocoDocument(emptyDocLike(persons.current().store.document().header())));
   persons.add({ id, path: personTemplate(primaryPath).pathFor(id), store, isNew: true });
   return persons.select(id, frame);
 }

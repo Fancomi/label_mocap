@@ -1,21 +1,21 @@
 // label/src/app.js — M2: load, render, navigate, annotate (add/del/undo + display toggles).
 import { loadModel } from '../../smpl_core/smpl_model.js';
 import { BODY_ASSETS, createBody } from '../../smpl_core/body_model.js';
-import { viewConfigOf } from './io/view_config.js';
+import { viewConfigOf } from '../../smpl_io/view_config.js';
 import { CocoDocument } from '../../smpl_edit/coco_document.js';
-import { bodyBounds, focusTarget } from '../../smpl_edit/framing.js';
+import { bodyBounds, focusTarget } from '../../smpl_core/framing.js';
 import { assertHasContent, isPortrait } from './io/source_loader.js';
-import { orderedImageNames, basename } from './io/image_order.js';
+import { orderedImageNames, basename } from '../../smpl_io/image_order.js';
 import { AnnotationStore } from '../../smpl_edit/annotation_store.js';
-import { deriveFrame } from './edit/frame_derive.js';
+import { deriveFrame } from '../../smpl_edit/frame_derive.js';
 import { createPoseState } from '../../smpl_edit/pose_state.js';
 import { JointFigure } from '../../smpl_edit/joint_figure.js';
 import { UIController } from '../../smpl_edit/ui_controller.js';
 import { JointPicker } from '../../smpl_edit/joint_picker.js';
 import { installRecorder } from '../../smpl_render/recorder.js';
 import { CameraModes } from '../../smpl_render/camera_modes.js';
-import { LabelScene } from './scene/scene.js';
-import { Panels } from './ui/panels.js';
+import { LabelScene } from '../../smpl_render/scene.js';
+import { Panels } from '../../smpl_edit/panels.js';
 import { RootHandle } from '../../smpl_edit/root_handle.js';
 import { GizmoSpace } from '../../smpl_edit/gizmo_space.js';
 import { mountSpaceToggles } from '../../smpl_edit/space_toggle.js';
@@ -25,9 +25,10 @@ import { installIK } from '../../smpl_edit/ik_plugin.js';
 import { installGvhmr } from './gvhmr_plugin.js';
 import { projectBboxFromMesh } from './edit/bbox_edit.js';
 import { BboxOverlay } from './edit/bbox_overlay.js';
-import { fsAccessSupported, pickDirectory, DirSource, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from './io/dir_source.js';
-import { isCocoDoc } from './io/anno_validate.js';
-import { VideoSource } from './io/video_source.js';
+import { fsAccessSupported, pickDirectory, DirSource, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from '../../smpl_io/dir_source.js';
+import { isCocoDoc } from '../../smpl_io/anno_validate.js';
+import { VideoSource, fpsNote } from '../../smpl_io/video_source.js';
+import { videoTexture } from '../../smpl_render/video_texture.js';
 import { AnnoTimeline } from '../../smpl_edit/anno_timeline.js';
 import { PersonPanel } from '../../smpl_edit/person_panel.js';
 import { findMarked, countMarked, markedSummary } from '../../smpl_edit/frame_marks.js';
@@ -62,7 +63,7 @@ async function loadModelWithProgress(url) {
   }
 }
 
-const MODELS_DIR = new URL('../../smpl_web_viewer/public/models/', import.meta.url);
+const MODELS_DIR = new URL('../../assets/models/', import.meta.url);
 // 人体模型按数据集 info.body_model 选择(缺省 smpl),资产按名缓存;body = 当前 BodyModel。
 // 关节数/骨骼/关节按钮/keypoints 槽位等全部来自 body 的配置,本文件不写死任何骨架。
 const modelCache = new Map();
@@ -229,7 +230,7 @@ async function mountDataset({ background, hint = {} }) {
   scene.resize();
   await showFrame(0);
   if (syncUI) syncUI();
-  if (!readOnly) setStatus(`已加载 ${store.frameCount()} 帧 · ${marksSummary()}${personSrc?.skipped?.length ? ` · ⚠ 跳过非标注格式: ${personSrc.skipped.join(', ')}` : ''}`);
+  if (!readOnly) setStatus(`已加载 ${store.frameCount()} 帧 · ${marksSummary()}${fpsNote(videoSource)}${personSrc?.skipped?.length ? ` · ⚠ 跳过非标注格式: ${personSrc.skipped.join(', ')}` : ''}`);
 }
 
 // 按当前文档装载人体模型与显示配置。人体模型变了才重建场景骨架与关节按钮。
@@ -360,7 +361,8 @@ async function openFromDirSource(opts = {}) {
     let videoFile = await dirSource.videoFile();
     if (!videoFile && opts.videoFileOverride) videoFile = opts.videoFileOverride;
     if (videoFile) {
-      videoSource = await new VideoSource(videoFile, { fps }).ready();
+      // 帧号 ↔ 时间按视频原生帧率(实测),与播放速度滑条无关。
+      videoSource = await new VideoSource(videoFile, { makeTexture: videoTexture }).ready();
       bgCount = videoSource.frameCount();
     }
     backgroundKind = 'video';
@@ -375,7 +377,7 @@ async function openFromDirSource(opts = {}) {
     const f = await dirSource.readFile(cams[0].video);
     if (!f) throw new Error(`数据指定的视频不存在: ${cams[0].video}`);
     videoSource?.dispose();
-    videoSource = await new VideoSource(f, { fps: cams[0].fps > 0 ? cams[0].fps : fps }).ready();
+    videoSource = await new VideoSource(f, { fps: cams[0].fps, makeTexture: videoTexture }).ready();
     bgCount = store.frameCount();
     backgroundKind = 'video';
   }
@@ -790,7 +792,8 @@ function boot() {
       setStatus(cam.coverActive() ? '已复位 2D 缩放/平移(填满视口)' : '已复位 2D 缩放/平移');
     },
   };
-  bindShortcuts({ actions: shortcutActions, enabled: (a) => !!store && !isBusy() && (a === 'play' || a === 'undo' || !isDragging()) });
+  // 拖拽进行中一律不响应快捷键:播放/撤销会在半截事务中途换帧或回滚。
+  bindShortcuts({ actions: shortcutActions, enabled: () => !!store && !isBusy() && !isDragging() });
   document.querySelector('#kbd-hint .kbd-hint-body').innerHTML = shortcutHintHtml(shortcutActions, ['2D:滚轮缩放 · 空白处拖动平移 · <b>Alt+滚轮</b> 调深度']);
   $('kbd-hint-toggle').addEventListener('click', () => {
     const min = $('kbd-hint').classList.toggle('min');

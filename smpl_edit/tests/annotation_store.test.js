@@ -229,3 +229,31 @@ test('setDerived writes without an undo entry or revision bump', () => {
   store.undo();
   assert.deepEqual(store.current().keypoints, [1, 2, 2]);
 });
+
+test('open transaction is pinned to its frame across setFrame', () => {
+  const doc = new CocoDocument({ images: [{ id: 0 }, { id: 1 }], annotations: [
+    { id: 0, image_id: 0, root_pos: [0, 0, -3], root_rota: [0, 0, 0], body_pose: new Array(63).fill(0), betas: new Array(10).fill(0) },
+    { id: 1, image_id: 1, root_pos: [5, 0, -3], root_rota: [0, 0, 0], body_pose: new Array(63).fill(0), betas: new Array(10).fill(0) },
+  ], categories: [] });
+  const s = new AnnotationStore(doc);
+  s.beginEdit();
+  s.applyFields({ root_pos: [1, 0, -3] });
+  s.setFrame(1);                      // 换帧收口:撤销记录属于第 0 帧
+  s.applyFields({ root_pos: [9, 9, 9] }); // 事务外写当前帧(第 1 帧)
+  s.commitEdit();                     // 已收口,无操作
+  s.undo();
+  assert.deepEqual(doc.getAnnotation(0).root_pos, [0, 0, -3]);
+  assert.deepEqual(doc.getAnnotation(1).root_pos, [9, 9, 9]);
+});
+
+test('undo during an open transaction reverts that edit', () => {
+  const doc = new CocoDocument({ images: [{ id: 0 }], annotations: [
+    { id: 0, image_id: 0, root_pos: [0, 0, -3], root_rota: [0, 0, 0], body_pose: new Array(63).fill(0), betas: new Array(10).fill(0) },
+  ], categories: [] });
+  const s = new AnnotationStore(doc);
+  s.beginEdit();
+  s.applyFields({ root_pos: [1, 0, -3] });
+  s.undo();
+  assert.deepEqual(doc.getAnnotation(0).root_pos, [0, 0, -3]);
+  assert.equal(s.canUndo(), false);
+});

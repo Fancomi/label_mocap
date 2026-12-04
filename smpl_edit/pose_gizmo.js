@@ -71,7 +71,7 @@ export class PoseGizmo extends TransformHandle {
     const d = Math.abs(qLocal[0] * actual[0] + qLocal[1] * actual[1] + qLocal[2] * actual[2] + qLocal[3] * actual[3]);
     this._setAtLimit(2 * Math.acos(Math.min(1, d)) > 0.5 * Math.PI / 180);
     this.setOrientation(worldGizmoFromLocal(this._qParentWorld, actual));
-    this._getStore().applyFields(rot.toAxisAngle());
+    this._getStore().applyFields(rot.editedFields(this._getStore().current()));
     this._onEdit();
   }
 

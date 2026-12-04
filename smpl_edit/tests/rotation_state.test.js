@@ -41,3 +41,16 @@ test('root-only state (no body_pose, e.g. MHR) round-trips root_rota without emi
   arrClose(out.root_rota, [0.2, -0.4, 0.1]);
   assert.equal('body_pose' in out, false);
 });
+
+test('editedFields writes only touched joints and keeps other stored values bit-exact', () => {
+  const body_pose = new Array(63).fill(0).map((_, i) => (i === 5 ? 7.0 : i * 1e-3 + 1e-17));
+  const base = { root_rota: [0.1, 0.2, 0.3], body_pose };
+  const rs = RotationState.fromAxisAngle(base);
+  assert.deepEqual(rs.editedFields(base), {});
+  rs.setRootQuat([0, 0, Math.sin(0.25), Math.cos(0.25)]);
+  assert.deepEqual(Object.keys(rs.editedFields(base)), ['root_rota']);
+  rs.setJointQuat(3, [Math.sin(0.1), 0, 0, Math.cos(0.1)]);
+  const out = rs.editedFields(base);
+  for (let i = 0; i < 63; i++) if (i < 9 || i > 11) assert.equal(out.body_pose[i], body_pose[i]);
+  assert.ok(Math.abs(out.body_pose[9] - 0.2) < 1e-12);
+});

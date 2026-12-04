@@ -12,8 +12,10 @@ npm run serve
 make serve
 ```
 
-Open <http://127.0.0.1:8902/>. The root `index.html` is the landing page linking
-every app (it is also the GitHub Pages entry):
+Open <http://127.0.0.1:5180/>. The root `index.html` is the landing page linking
+every app (it is also the GitHub Pages entry). The server sends `no-store`, so
+edited ES modules are never served stale. Do not use `python3 -m http.server`
+for development: it has no `no-store` and no `/label` -> `/label/` redirect.
 
 | Page | What it is |
 | --- | --- |
@@ -23,13 +25,10 @@ every app (it is also the GitHub Pages entry):
 | `pcd_label/` | SMPL annotator on LiDAR point clouds. |
 | `kpt_label/` | 2D keypoint annotator. |
 
-During development serve with the repo static server (it sends `no-store`, so
-edited ES modules are never served stale): `npm run serve:label` → `:5175`.
-
 ## Tests
 
-The reproducible top-level test entry does not require `pytest`. It needs Node 18+
-and a `python3` with `numpy` (`pip install -r requirements.txt`):
+The top-level test entry needs Node 18+ and a `python3` with `numpy`
+(`pip install -r requirements.txt`):
 
 ```bash
 npm test
@@ -40,27 +39,22 @@ make test
 Equivalent split commands:
 
 ```bash
-npm run test:web
-npm run test:tools
-npm run test:server
+npm run test:web     # JS unit tests (node --test)
+npm run test:tools   # Python exporter / converter tests (unittest)
 ```
-
-The legacy `pytest.ini` remains for the older Python math/data tests. Those
-tests require `pytest`, `numpy`, and local raw diving fixtures, so they are not
-the default engineering smoke test.
 
 ## Project Map
 
 | Path | Role |
 | --- | --- |
-| `smpl_core/` | Pure body-model math: SMPL / MHR forward, `BodyModel` interface. |
-| `smpl_edit/` | Shared editing kernel: pose state, annotation store, handles, IK plugin, shortcuts. |
-| `smpl_render/` | Shared rendering: renderer, 2D/3D camera modes, zoom / view rotation / transition, view recorder. |
+| `smpl_core/` | Pure math, no DOM: SMPL / MHR forward, `BodyModel`, camera rig, projection, framing, view frame. |
+| `smpl_io/` | Browser data IO shared by the apps: directory / video sources, dataset paths, image order, annotation validation, view config. |
+| `smpl_edit/` | Shared editing kernel: pose state, annotation store, handles, IK plugin, panels, derived labels, shortcuts. |
+| `smpl_render/` | Shared rendering: renderer, scene, 2D/3D camera modes, zoom / view rotation / transition, video texture, view recorder. |
 | `label/`, `mhr_label/`, `pcd_label/`, `kpt_label/` | Annotator apps (`index.html` + `src/app.js` assemble the kernels). |
-| `tools/mhr/` | Offline MHR tooling: web-model export, sam-3d-body bundle converter, camera estimate, batch derivation. |
-| `smpl_viewer/` | Read-only local-data viewer and compatibility static server. |
-| `smpl_web_viewer/` | Static sample viewer, Web SMPL runtime, exporters, and most JS/Python unit tests. |
-| `tests/` | Top-level smoke tests for current static serving and local-data browser helpers. |
+| `assets/` | `vendor/` (the one vendored three.js), `models/` (web runtime SMPL / MHR models), `smpl_source/` (offline SMPL `.pkl`, LFS). |
+| `tools/` | `static_server.mjs` (dev server), `smpl/` (SMPL model exporter), `mhr/` (MHR export, sam-3d-body bundle converter, camera estimate, batch derivation). |
+| `smpl_viewer/` | Read-only local-data viewer. |
 | `kps3d/` | Older 3D keypoint viewer/reference UI. |
 | `docs/` | `CONTRACTS.md` (cross-annotator contract), `mhr-data-notes.md` (MHR model/data/calibration facts), GVHMR CORS requirement. |
 
@@ -68,16 +62,11 @@ the default engineering smoke test.
 
 | Command | Port | Purpose |
 | --- | ---: | --- |
-| `npm run serve` / `make serve` / `bash smpl_viewer/run.sh` | 8902 | Main viewer from repo root. |
-| `python3 -m smpl_viewer.server` | 8902 | Python stdlib static compatibility server. |
-| `npm run serve:web` / `make serve-web` | 5174 | Repo root; open `/smpl_web_viewer/` (the sample app imports `../smpl_core/`). |
-| `npm run serve:label` / `serve:pcd` / `serve:kpt` | 5175 / 5176 / 5177 | Repo root via `smpl_web_viewer/tools/static_server.mjs`; open the app path. |
+| `npm run serve` / `make serve` | 5180 | Repo root via `tools/static_server.mjs`; open `/` and pick an app, or go straight to `/label/`, `/mhr_label/`, `/pcd_label/`, `/kpt_label/`, `/smpl_viewer/viewer.html`. |
 
 ## Assets
 
-See `ASSETS.md` for runtime, offline, debug-only, and sample asset boundaries.
-In particular, `smpl_web_viewer/public/debug/**` is debug-only and is loaded
-only when the sample app is opened with `?debugRef=1`.
+See `ASSETS.md` for runtime and offline asset boundaries.
 
 ## Branch Policy
 

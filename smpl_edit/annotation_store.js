@@ -8,6 +8,7 @@ export class AnnotationStore {
     this._frame = 0;
     this._undo = [];
     this._pendingBefore = undefined; // undefined = no open drag transaction
+    this._pendingId = undefined;     // 事务所属帧:begin 时钉住,事务内写入与撤销记录都落在这一帧
     this._rev = 0;                   // 任何数据改动 +1:供「是否需要保存」与掩码缓存判定
     this._mask = null; this._maskRev = -1;
     this._committed = new Set();     // 监听者:某帧人体参数「定稿」(一个 undo 单元结束)时调用 fn(imageId)
@@ -27,7 +28,8 @@ export class AnnotationStore {
   revision() { return this._rev; }
 
   frameCount() { return this._ids.length; }
-  setFrame(i) { this._frame = i; }
+  // 换帧先收口未结束的事务:否则它的撤销记录会挂到新帧上(撤销时把旧帧内容写进新帧)。
+  setFrame(i) { if (i !== this._frame) this.commitEdit(); this._frame = i; }
   currentFrame() { return this._frame; }
   currentImageId() { return this._ids[this._frame]; }
   current() { return this._doc.getAnnotation(this.currentImageId()); }
@@ -104,18 +106,30 @@ export class AnnotationStore {
   // snapshot is either an annotation object or null (null = "no annotation").
   // We use `undefined` (not null) as the "no open transaction" sentinel so a
   // legitimately-null before-state is never confused with "nothing to commit".
-  beginEdit() { if (this._pendingBefore === undefined) this._pendingBefore = this._snapshot(); }
-  applyFields(fields) { this._doc.setAnnotation(this.currentImageId(), fields); this._rev++; }
+  beginEdit() {
+    if (this._pendingBefore !== undefined) return;
+    this._pendingBefore = this._snapshot();
+    this._pendingId = this.currentImageId();
+  }
+  editing() { return this._pendingBefore !== undefined; }
+  applyFields(fields) {
+    this._doc.setAnnotation(this.editing() ? this._pendingId : this.currentImageId(), fields);
+    this._rev++;
+  }
   commitEdit() {
-    if (this._pendingBefore === undefined) return; // no open transaction → ignore double-commit
-    this._pushUndo(this.currentImageId(), this._pendingBefore);
+    if (!this.editing()) return; // no open transaction → ignore double-commit
+    const id = this._pendingId;
+    this._pushUndo(id, this._pendingBefore);
     this._pendingBefore = undefined;
-    this._emitCommitted(this.currentImageId());
+    this._pendingId = undefined;
+    this._emitCommitted(id);
   }
 
   canUndo() { return this._undo.length > 0; }
 
+  // 事务进行中撤销:先收口,撤掉的就是这次编辑本身。
   undo() {
+    this.commitEdit();
     const u = this._undo.pop();
     if (!u) return;
     this._restore(u.imageId, u.before);
