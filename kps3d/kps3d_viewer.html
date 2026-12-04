@@ -145,7 +145,7 @@ const ctx    = canvas.getContext('2d');
 const CAM0   = { rotX:0.3, rotY:0.5, dist:4, panX:0, panY:0 };
 let cam = { ...CAM0 };
 let frames=[], nFrames=0, curFrame=0, playing=false, fps=24, accT=0, lastTs=0;
-let gridY = 0.7;           // feet level, relative to dataCenter — updated after load
+let gridY = 0.7;           // feet level in data coords (project() subtracts dataCenter) — updated after load
 let dataCenter = [0,0,0];  // per-load centroid, keeps person centered at cam origin
 const flags = { bones:true, points:true, grid:true, angles:true, axes:false };
 
@@ -378,8 +378,8 @@ function initData(data) {
     f0.reduce((s,kp)=>s+kp[1],0)/n,
     f0.reduce((s,kp)=>s+kp[2],0)/n,
   ];
-  // gridY in centered coords: average of both ankles & feet + small margin
-  gridY=[7,8,10,11].reduce((s,i)=>s+f0[i][1],0)/4+0.05 - dataCenter[1];
+  // gridY in data coords (project() centers it): average of both ankles & feet + small margin
+  gridY=[7,8,10,11].reduce((s,i)=>s+f0[i][1],0)/4+0.05;
   cam={ ...CAM0 }; // reset camera so person is centered on every new load
   document.getElementById('frame-slider').max=nFrames-1;
   document.getElementById('frame-input').max=nFrames-1;

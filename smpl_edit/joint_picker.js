@@ -3,10 +3,10 @@ import * as THREE from 'three';
 
 // 点击判定阈值:pointerdown→pointerup 位移 < 此值(px)视为「点击」,
 // 否则视为拖拽(平移/拖手柄),不触发关节选中/取消。与 app.js 平移阈值一致。
-const CLICK_THRESH = 4;
+export const CLICK_THRESH = 4;
 
 // Raycast a pointer event against the scene's joint spheres.
-// Returns the SMPL joint index (0..23) or null. onPick(smplIndex) is called on hit.
+// Returns the skeleton joint index or null. onPick(jointIndex) is called on hit.
 export class JointPicker {
   // 交互契约(docs/CONTRACTS.md「点选」):点中关节 → onPick(j);点中人体网格(非关节)→ onPickBody();
   // 点人体以外 → onMiss()。getBodyMesh 不给则只区分关节/空白。

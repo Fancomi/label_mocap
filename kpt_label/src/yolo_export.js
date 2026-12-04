@@ -6,9 +6,11 @@ import { bboxFromKeypoints } from './bbox_geom.js';
 const fmt = (n) => String(Math.round(n * 1e6) / 1e6);   // 6 位小数，去浮点尾噪
 
 // 一人 → 一行；无框者用关键点包围盒补，无可见点返回 null。
+// 零面积框(只横拖/竖拖出的线)按无框处理:Ultralytics 会整份丢弃 w=0 或 h=0 的标签文件。
 export function personToYoloLine(person, img, skel) {
   const { width: W, height: H } = img;
-  const bbox = person.bbox ?? bboxFromKeypoints(person.keypoints, { width: W, height: H });
+  const own = person.bbox && person.bbox[2] > 0 && person.bbox[3] > 0 ? person.bbox : null;
+  const bbox = own ?? bboxFromKeypoints(person.keypoints, { width: W, height: H });
   if (!bbox) return null;
   const [bx, by, bw, bh] = bbox;
   const parts = ['0', fmt((bx + bw / 2) / W), fmt((by + bh / 2) / H), fmt(bw / W), fmt(bh / H)];

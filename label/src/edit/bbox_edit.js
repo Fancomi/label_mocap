@@ -1,5 +1,5 @@
 // label/src/edit/bbox_edit.js
-import { bboxFromPoints } from '../scene/projection.js';
+import { bboxFromPoints } from '../../../smpl_core/projection.js';
 
 // corner: 'tl' | 'tr' | 'bl' | 'br'. point: [px, py] in image pixels.
 // Returns a normalized [x, y, w, h] with the opposite corner held fixed.

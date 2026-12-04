@@ -1,4 +1,4 @@
-// label/src/scene/view_zoom.js
+// smpl_render/view_zoom.js
 // 2D 视图缩放/平移的纯几何。零 three.js。
 // 虚拟传感器 imageW×imageH;基准窗口左上 (imageW/2−cx, imageH/2−cy)、尺寸 imageW×imageH。
 // 缩放窗口尺寸 imageW/zoom × imageH/zoom;pan 是相对基准左上的传感器像素偏移,钳制在基准窗口内。

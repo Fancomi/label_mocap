@@ -36,9 +36,11 @@ export class CocoDocument {
   }
 
   imageIds() { return (this._raw.images ?? []).map((im) => im.id); }
-  // 多相机配置(只读;单视角旧数据为 null)。见 smpl_edit/camera_rig.js。
+  // 多相机配置(只读;单视角旧数据为 null)。见 smpl_core/camera_rig.js。
   cameras() { return this._raw.cameras ?? null; }
   images() { return this._raw.images ?? []; }
+  // 文档头(只读引用,不含 annotations):新建同帧轴空文档用。调用方不得修改。
+  header() { const { annotations: _omit, ...h } = this._raw; return h; }
   imageInfo(id) { return (this._raw.images ?? []).find((im) => im.id === id) ?? null; }
   getAnnotation(imageId) { return this._byImageId.get(imageId) ?? null; }
   bodyModelName() { return bodyModelNameOf(this._raw); }
@@ -78,11 +80,21 @@ export class CocoDocument {
     this._byImageId.set(imageId, structuredClone(fullAnnotation));
   }
 
+  // 原样写回:顶层键顺序不变;已有标注保持原文件中的顺序(含 image_id 不在 images[] 里的,
+  // 本工具不显示它们但也不丢);新建的按帧顺序追加在后。只深拷贝一次,不先克隆旧 annotations。
   serialize() {
-    const out = structuredClone(this._raw);
-    out.annotations = this.imageIds()
-      .filter((id) => this._byImageId.has(id))
-      .map((id) => structuredClone(this._byImageId.get(id)));
+    const list = [];
+    const emitted = new Set();
+    const emit = (id) => {
+      if (emitted.has(id) || !this._byImageId.has(id)) return;
+      emitted.add(id);
+      list.push(structuredClone(this._byImageId.get(id)));
+    };
+    for (const a of this._raw.annotations ?? []) emit(a.image_id);
+    for (const id of this.imageIds()) emit(id);
+    const out = {};
+    for (const [k, v] of Object.entries(this._raw)) out[k] = k === 'annotations' ? list : structuredClone(v);
+    if (!('annotations' in out)) out.annotations = list;
     return out;
   }
 }

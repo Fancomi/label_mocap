@@ -3,6 +3,7 @@ import { bindShortcuts, shortcutHintHtml } from '../../smpl_edit/shortcuts.js';
 import { loadModel } from '../../smpl_core/smpl_model.js';
 import { forwardSmpl } from '../../smpl_core/lbs.js';
 import { JOINT_NAMES } from '../../smpl_core/joint_names.js';
+import { bodyModelNameOf } from '../../smpl_core/body_model.js';
 import { CocoDocument } from '../../smpl_edit/coco_document.js';
 import { AnnotationStore } from '../../smpl_edit/annotation_store.js';
 import { RotationState } from '../../smpl_edit/rotation_state.js';
@@ -20,23 +21,23 @@ import { installRecorder } from '../../smpl_render/recorder.js';
 import { PcdPanels } from './ui/pcd_panels.js';
 import { decodeXYZ } from './scene/point_cloud_decode.js';
 import { decodePngFile } from './io/png_pixels.js';
-import { PcdDirSource, FileListSource, fsAccessSupported, pickDirectory, PRIMARY_ANNO, downloadJson } from './io/pcd_dir_source.js';
+import { PcdDirSource, FileListSource, PRIMARY_ANNO, downloadJson } from './io/pcd_dir_source.js';
 import { BackgroundLoop } from './io/background_loop.js';
-import { FRONT_OPTIONS, viewFrame, axisName } from '../../smpl_edit/view_frame.js';
+import { FRONT_OPTIONS, viewFrame, axisName } from '../../smpl_core/view_frame.js';
 import { Viewport } from '../../smpl_edit/viewport.js';
 import { ViewportManager } from '../../smpl_edit/viewport_manager.js';
-import { focusTarget, bodyBounds, centerDelta } from '../../smpl_edit/framing.js';
-import { jsonOpenSupported, pickJsonFile } from '../../label/src/io/dir_source.js';
-import { isCocoDoc } from '../../label/src/io/anno_validate.js';
+import { focusTarget, bodyBounds, centerDelta } from '../../smpl_core/framing.js';
+import { fsAccessSupported, pickDirectory, jsonOpenSupported, pickJsonFile } from '../../smpl_io/dir_source.js';
+import { isCocoDoc } from '../../smpl_io/anno_validate.js';
 import { AnnoTimeline } from '../../smpl_edit/anno_timeline.js';
 import { PersonPanel } from '../../smpl_edit/person_panel.js';
 import { findMarked, countMarked, markedSummary } from '../../smpl_edit/frame_marks.js';
-import { personLabel } from '../../smpl_edit/person_files.js';
-import { loadPersonSet, addEmptyPerson, renumberPerson, savePersonSet, parsePersonId } from '../../smpl_edit/person_io.js';
+import { personLabel, discoverPersons } from '../../smpl_edit/person_files.js';
+import { loadPersonSet, addEmptyPerson, renumberPerson, savePersonSet, parsePersonId, probeAnnotation, padImages } from '../../smpl_edit/person_io.js';
 
 const $ = (id) => document.getElementById(id);
 const setStatus = (t) => { $('status').textContent = t; };
-const MODEL_URL = new URL('../../smpl_web_viewer/public/models/smpl_neutral.meta.json', import.meta.url);
+const MODEL_URL = new URL('../../assets/models/smpl_neutral.meta.json', import.meta.url);
 
 let model = null, scene = null, cam = null, store = null;
 // 多人物:persons 持有全部人物(各自 store/undo);store 恒指向当前人物的 store。
@@ -53,7 +54,7 @@ let syncUI = null, syncHooks = [], dragGuards = [], engageGuards = [];
 let mgr = null;
 let placeBordersAndCaps = () => {}; // boot2 赋值;onActiveChange 可在赋值前安全调(占位)
 const camConsumers = []; // active 视口切换时,把新相机推给各交互组件(运行时填充)
-let playing = false, fps = 10, lastTick = 0, acc = 0;
+let playing = false, fps = 10, lastTick = 0, acc = 0, framePending = false;
 // 坐标轴(上轴/前轴)只影响观察者相机,不旋转点云/SMPL。AXIS_TO_IDX 给「高度配色」用。
 let axisUp = 'Z', axisFront = 'X';
 const AXIS_TO_IDX = { X: 0, Y: 1, Z: 2 };
@@ -81,7 +82,7 @@ function buildFrame() {
 }
 
 function applyAnnotation() {
-  if (!rotation || !store.current()) return;
+  if (!rotation || !store.hasSmpl()) return;
   const out = forwardSmpl(model, buildFrame(), { worldRot: true });
   lastVertices = out.vertices; lastJoints = out.joints; lastWorldRot = out.worldRot;
   rootHandle?.syncFromState(); poseGizmo?.syncFromState();
@@ -103,12 +104,13 @@ async function renderPointCloud(i) {
 }
 
 // 把已解码点云写入场景（同步）。与 mesh 写入同一同步块调用，保证两者同帧渲染。
+// 高度轴只在换上轴时变(applyAxisFrame 负责),这里不再 setHeightAxis —— 它会先拿上一帧数据重建一次。
+// 背景按帧号取模缓存,循环里多帧复用同一份解码结果:同一对象不重复上色。
+let lastBgData = null;
 function commitPointCloud(decoded) {
   lastDecoded = decoded.fg;
-  const ha = AXIS_TO_IDX[axisUp];                     // 高度配色取「上轴」分量
-  scene.pointCloud.setHeightAxis(ha);
   scene.pointCloud.setData(decoded.fg);
-  if (decoded.bg) { scene.background.setHeightAxis(ha); scene.background.setData(decoded.bg); }
+  if (decoded.bg && decoded.bg !== lastBgData) { scene.background.setData(decoded.bg); lastBgData = decoded.bg; }
 }
 
 // 三视口统一取景源:有人体用人体包围,无人体用点云包围。开新数据与 R 共用,保证一致。
@@ -136,6 +138,7 @@ function frameViewports(recenter) {
 function applyAxisFrame(recenter) {
   scene.orientGroundTo(axisUp);
   scene.pointCloud.setHeightAxis(AXIS_TO_IDX[axisUp]); // 高度配色取上轴分量(若为 height 模式会自动重算)
+  scene.background.setHeightAxis(AXIS_TO_IDX[axisUp]);
   frameViewports(recenter);
 }
 
@@ -160,18 +163,21 @@ function marksSummary() {
 function renderAnnoActions() {
   refreshMarks();
   const host = $('anno-actions'); if (!host) return;
-  const has = store && store.hasData();
+  // 本页只编辑 SMPL:只有框(bbox)的帧按「无 SMPL」处理,可在其上新建(setAnnotation 保留原框)。
+  const has = store && store.hasSmpl();
   const who = persons && persons.size() > 1 ? `${plabel(persons.currentId())} ` : '';
-  $('anno-state').textContent = !store ? '—' : (has ? `✅ ${who}本帧已标注` : `— ${who}本帧无标注`);
+  $('anno-state').textContent = !store ? '—'
+    : has ? `✅ ${who}本帧已标注` : store.hasBbox() ? `— ${who}本帧只有框,无 SMPL` : `— ${who}本帧无标注`;
   host.innerHTML = '';
   if (!store || ui?.readOnly) return;
   const row = document.createElement('div'); row.className = 'row'; host.appendChild(row);
   const mk = (label, cls, fn) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; row.appendChild(b); };
   if (has) mk('🗑 删除本帧标注', '', () => { store.deleteCurrent(); showFrame(store.currentFrame()); });
   else { mk('＋ 新建:T-pose', 'primary', () => {
-      store.addTpose();
+      // T-pose 放到点云质心:一次 applyFields 写全套默认字段 → 一个 undo 单元。
       const c = scene.pointCloud.centroid();
-      if (c) { store.beginEdit(); store.applyFields({ root_pos: c }); store.commitEdit(); }
+      if (c) { store.beginEdit(); store.applyFields({ ...store.document().bodySchema().defaultFields(), root_pos: c }); store.commitEdit(); }
+      else store.addTpose();
       showFrame(store.currentFrame());
     }); mk('＋ 复制上一帧', '', () => { store.addFromPrevious(); showFrame(store.currentFrame()); }); }
 }
@@ -181,16 +187,21 @@ async function showFrame(i) {
   // 进度条时 showFrame 会重叠调用,先发起的旧帧可能后返回 —— 若不加闸,旧帧会覆盖新帧的
   // 人体可见性/网格,表现为「人偶尔丢失」和「人体与点云不是同一帧(串位)」。只认最后一次请求。
   const token = ++frameToken;
-  store.setFrame(i);
   $('slider').value = String(i);
   timeline?.setCurrent(i);
   $('frame-info').textContent = `${i + 1} / ${store.frameCount()}`; // 1-based 显示;内部仍 0-based(对齐不变)
-  const a = store.current();
   // 先把点云解码完(async)，再与 mesh 写入同一同步块——两者下一帧 rAF 一起出现，消除“一快一慢”。
   let decoded = null, err = null;
   try { decoded = await renderPointCloud(i); } catch (e) { err = e; }
   if (token !== frameToken) return;   // 已有更新的帧请求 → 本次结果作废(不碰场景、不报状态)
-  if (err) setStatus(`点云解码失败: ${err}`);
+  // 换帧放在解码之后、与姿态状态同一同步块:解码期间的面板/手柄编辑仍落在画面上那一帧,
+  // 不会把旧帧的姿态写进新帧。
+  store.setFrame(i);
+  const a = store.hasSmpl() ? store.current() : null;   // 只有框的帧:无人体可画
+  if (err) {
+    setStatus(`点云解码失败: ${err}`);
+    scene.pointCloud.setData(null); lastDecoded = null;   // 不把上一帧的点云留在新帧的人体下面
+  }
   // 同步提交：mesh + 点云一起写，确保同帧渲染。
   if (a) {
     rotation = RotationState.fromAxisAngle({ root_rota: a.root_rota, body_pose: a.body_pose });
@@ -256,19 +267,23 @@ function paintLockButton() {
   btn.textContent = lockPerson ? `📌 跟随中: ${curPersonLabel()}` : '📌 跟随人物';
 }
 
-async function mountSequence() {
-  manifest = await source.readManifest();
-  if (manifest.kind === 'background') {
+// 新目录先在局部变量里读完、校验完,全部成功才替换 source/manifest/persons:
+// 任何一步抛错都保持原序列不变(否则保存会把原序列的标注写进新目录)。
+async function mountSequence(src) {
+  const m = await src.readManifest();
+  if (m.kind === 'background') {
     // 背景 loop 目录被误当主序列打开：明确报错胜过让人对着一片静止的场景点云调试。
     throw new Error('该目录是背景 loop(kind=background)，请用「载入背景点云」按钮打开');
   }
-  const skipped = await loadPersons();
+  const loaded = await readPersons(src, m);
+  if (!model) { model = await loadModelWithProgress(); scene.setTopology(model.faces); }
+  source = src; manifest = m;
+  const skipped = commitPersons(loaded);
   ui = new UIController({ modes: ['root', 'pose', 'beta'] });
   if (syncUI) ui.onChange(syncUI);
   $('slider').max = String(Math.max(0, store.frameCount() - 1));
   $('slider').value = '0';
   $('right').classList.remove('disabled');
-  if (!model) { model = await loadModelWithProgress(); scene.setTopology(model.faces); }
   fps = manifest.fps || 10; $('speed').value = String(fps); $('speed-val').textContent = `${fps} fps`;
   scene.resize();
   await showFrame(0);
@@ -285,22 +300,41 @@ async function mountSequence() {
 // 人物显示名:player_N,或独立标注文件的文件名(如 player_pred)。
 const plabel = (id) => (persons ? persons.labelOf(id) : personLabel(id));
 
-async function loadPersons(keepId = null) {
-  const fallbackRaw = { images: Array.from({ length: manifest.frameCount }, (_, i) => ({ id: i })), annotations: [], categories: [] };
+// 只读不改全局:返回 { persons, note },由 commitPersons 落地。
+async function readPersons(src, m, keepId = null) {
+  const fallbackRaw = { images: Array.from({ length: m.frameCount }, (_, i) => ({ id: i })), annotations: [], categories: [] };
+  // 本页只编辑 SMPL。非 SMPL(如 MHR)的文件不能当 SMPL 载入:player_N 是 MHR → 整个目录拒绝
+  // (否则 0 号人物退回空标注,保存会覆盖原 MHR 文件);同目录其他 json 是 MHR → 跳过并说明。
+  const otherModel = {};
+  const readJson = async (n) => {
+    const raw = await src.readJsonNamed(n);
+    const bm = raw ? bodyModelNameOf(raw) : 'smpl';
+    if (bm !== 'smpl') { otherModel[n] = bm; return null; }
+    return raw;
+  };
+  const paths = await src.listNames();
   // 打开即快速探测目录里的其他 json(gt 的 player_N 之外,如预测 player_pred.json):格式合格就列入人物。
-  const r = await loadPersonSet({ paths: await source.listNames(), primaryPath: PRIMARY_ANNO, readJson: (n) => source.readJsonNamed(n), fallbackRaw,
-    extras: true, frameCount: manifest.frameCount });
-  persons = r.persons;
+  const r = await loadPersonSet({ paths, primaryPath: PRIMARY_ANNO, readJson, fallbackRaw, extras: true, frameCount: m.frameCount });
+  const bad = discoverPersons(paths, PRIMARY_ANNO).map((f) => f.path).filter((p) => p in otherModel);
+  if (bad.length) throw new Error(`${bad.join(', ')} 是 ${otherModel[bad[0]]} 数据，点云标注器只支持 SMPL；MHR 数据请用 /mhr_label/`);
+  for (const p of Object.keys(otherModel)) r.reasons[p] = `${otherModel[p]} 数据(本页只支持 SMPL)`;
   // 状态栏附带:未载入的文件及原因、已载入但需要留意的(如只覆盖前 N 帧)。
   const msg = [...r.skipped.map((p) => `⚠ 未载入 ${p}: ${r.reasons[p] ?? '格式不符'}`),
     ...Object.entries(r.notes).map(([p, n]) => `ℹ ${p} ${n}`)];
-  if (keepId != null && persons.has(keepId)) persons.select(keepId);
+  if (keepId != null && r.persons.has(keepId)) r.persons.select(keepId);
+  return { persons: r.persons, note: msg.length ? ` · ${msg.join(' · ')}` : '' };
+}
+
+function commitPersons(loaded) {
+  persons = loaded.persons;
   store = persons.current().store;
   personPanelKey = '';
-  return msg.length ? ` · ${msg.join(' · ')}` : '';
+  return loaded.note;
 }
 
 const isDragging = () => dragGuards.some((g) => g.isDragging());
+// 拖拽中撤销会把半截事务的前快照压到撤销栈之下(与 label / mhr_label 同一守卫)。
+const undo = () => { if (store && !isDragging() && store.canUndo()) { store.undo(); showFrame(store.currentFrame()); } };
 
 // 切换/新建/改号/删除人物后的公共收尾:store 指向新的当前人物,停在原帧重绘。
 async function afterPersonChange(msg) {
@@ -354,8 +388,7 @@ function jumpMarked(dir) {
 
 async function openDirectory() {
   const h = await pickDirectory();
-  source = new PcdDirSource(h);
-  await mountSequence();
+  await mountSequence(new PcdDirSource(h));
 }
 
 // 载入背景点云 loop（独立目录，任意 png-sequence 均可，不再限定 kind=background）。
@@ -396,14 +429,19 @@ async function saveAnnotation() {
 async function loadAnnotationJson(file) {
   const raw = JSON.parse(await file.text());
   if (!isCocoDoc(raw)) { setStatus('该文件不是 SMPL 标注（COCO）格式，未加载'); return; }
+  const bm = bodyModelNameOf(raw);
+  if (bm !== 'smpl') { setStatus(`该文件是 ${bm} 数据，点云标注器只支持 SMPL；MHR 数据请用 /mhr_label/`); return; }
+  // 与打开目录时同一帧数规则(CONTRACTS §3):多于序列拒收,少于序列按位置对齐前 N 帧并补齐帧轴。
+  const pr = probeAnnotation(raw, manifest.frameCount);
+  if (!pr.ok) { setStatus(`未加载 ${file.name}: ${pr.reason}`); return; }
   const at = store.currentFrame();   // 新 store 从 0 帧起，先记住当前帧再重建以保留
-  const p = persons.replaceStore(persons.currentId(), new AnnotationStore(new CocoDocument(raw)));
+  const p = persons.replaceStore(persons.currentId(), new AnnotationStore(new CocoDocument(padImages(raw, manifest.frameCount))));
   store = p.store;
   ui = new UIController({ modes: ['root', 'pose', 'beta'] });
   if (syncUI) ui.onChange(syncUI);
   $('slider').max = String(Math.max(0, store.frameCount() - 1));
   await showFrame(Math.min(at, store.frameCount() - 1));
-  setStatus(`已加载标注 JSON（${file.name}）到 ${plabel(p.id)} — 保存写回 ${p.path}`);
+  setStatus(`已加载标注 JSON（${file.name}）到 ${plabel(p.id)} — 保存写回 ${p.path}${pr.note ? ` · ℹ ${pr.note}` : ''}`);
 }
 
 // 重置:丢弃全部人物的未保存修改(含新建/改号/删除),从目录重读。
@@ -411,7 +449,7 @@ async function resetFromDisk() {
   if (!source || !store) return;
   if (persons.anyDirty() && !window.confirm('丢弃所有人物的未保存修改(含新建/改号/删除),从目录重新读取?')) return;
   const at = store.currentFrame();
-  await loadPersons(persons.currentId());
+  commitPersons(await readPersons(source, manifest, persons.currentId()));
   ui = new UIController({ modes: ['root', 'pose', 'beta'] });
   if (syncUI) ui.onChange(syncUI);
   $('slider').max = String(Math.max(0, store.frameCount() - 1));
@@ -444,9 +482,8 @@ function boot() {
   $('dir-input').addEventListener('change', (e) => {
     const files = e.target.files;
     if (!files || !files.length) return;
-    source = new FileListSource(files);
     setStatus('⚠ 当前浏览器不支持原地保存,保存将下载 player_0.json,需手动覆盖回数据目录(原地保存请用 Chrome/Edge)');
-    mountSequence().catch((err) => setStatus(String(err)));
+    mountSequence(new FileListSource(files)).catch((err) => setStatus(String(err)));
   });
 
   // 背景点云 loop：与前景同样两条路径（FS Access / webkitdirectory）。
@@ -481,7 +518,7 @@ function boot() {
     }
   });
   $('speed').addEventListener('input', (e) => { fps = +e.target.value; $('speed-val').textContent = `${fps} fps`; });
-  $('btn-undo').addEventListener('click', () => { if (store) { store.undo(); showFrame(store.currentFrame()); } });
+  $('btn-undo').addEventListener('click', undo);
   $('btn-save').addEventListener('click', () => saveAnnotation().catch((e) => setStatus(String(e))));
   $('btn-load-json').addEventListener('click', () => {
     if (!store) { setStatus('请先打开序列目录'); return; }
@@ -519,10 +556,12 @@ function populateFrontAxis() {
 }
 
 function setPlaying(on) {
+  const was = playing;
   playing = on && store && store.frameCount() > 0;
   if (playing) { poseGizmo?.detach(); rootHandle?.detach(); }
   $('btn-play').textContent = playing ? '⏸ 暂停' : '▶ 播放';
   $('btn-play').classList.toggle('on', playing);
+  if (was && !playing && syncUI) syncUI();   // 播放时手柄被收起;停下即按当前模式/选择重新挂上
 }
 
 function boot2() {
@@ -629,7 +668,7 @@ function boot2() {
 
   // 快捷键:与 label / mhr_label 同一张表(smpl_edit/shortcuts.js)。
   const shortcutActions = {
-    undo: () => { store.undo(); showFrame(store.currentFrame()); },
+    undo,
     play: () => setPlaying(!playing),
     prevFrame: () => $('btn-prev').click(),
     nextFrame: () => $('btn-next').click(),
@@ -642,9 +681,10 @@ function boot2() {
       vp.resetOrientation(b ? b.center : undefined, b ? b.radius : undefined);
     },
   };
-  bindShortcuts({ actions: shortcutActions, enabled: (a) => !!store && (a === 'play' || a === 'undo' || !isDragging()) });
+  // 拖拽进行中一律不响应快捷键:播放/撤销会在半截事务中途换帧或回滚。
+  bindShortcuts({ actions: shortcutActions, enabled: () => !!store && !isDragging() });
   document.querySelector('#kbd-hint .kbd-hint-body').innerHTML = shortcutHintHtml(shortcutActions, [
-    '<b>📌</b> 跟随：开启即居中(同 F)，切帧持续居中', '<b>⊙</b> 锁定为重置视角(侧/正)', '<span class="kbd-hint-note">鼠标所在视口为当前视口</span>']);
+    '<b>📌</b> 跟随：开启即居中(同 F)，切帧持续居中', '<b>⊙</b> 锁定为重置视角(侧/正)', '<span class="kbd-hint-note">点击视口设为当前视口(滚轮缩放鼠标所在视口)</span>']);
 
   boot3();
 }
@@ -694,7 +734,7 @@ function boot3() {
       const j = ui.selectedJoint, smplJ = j + 1, parent = model.parents[smplJ];
       const qParentWorld = jointWorldQuat(lastWorldRot, parent);
       poseGizmo.attach(j, scene.jointWorldPosition(smplJ), qParentWorld); rootHandle.detach();
-    } else if (!playing && ui.mode === 'root' && !ui.released && store && store.current()) { rootHandle.attach(store.current().root_pos); poseGizmo.detach(); }
+    } else if (!playing && ui.mode === 'root' && !ui.released && store && store.hasSmpl()) { rootHandle.attach(store.current().root_pos); poseGizmo.detach(); }
     else { poseGizmo.detach(); rootHandle.detach(); }
     renderAnnoActions(); panels.syncFromState();
   };
@@ -707,25 +747,22 @@ function boot3() {
 
 function boot4() {
   const renderHooks = new Set();
-  const IK_ENABLED = true;
-  if (IK_ENABLED) {
-    installIK({
-      scene, camera: cam.camera, canvas: $('c'), controls: cam.controls,
-      getMode: () => cam.mode, getStore: () => store, getRotation: () => rotation,
-      getLastJoints: () => lastJoints, getLastWorldRot: () => lastWorldRot,
-      getUI: () => ui, getParents: () => model && model.parents, isPlaying: () => playing,
-      onEdit: applyAnnotation, jointGridButtons, setStatus,
-      requestSync: () => { if (syncUI) syncUI(); },
-      toggleButton: $('ik-toggle'),
-      gizmoSpace,
-      registerSyncHook: (fn) => syncHooks.push(fn),
-      registerRenderHook: (fn) => { renderHooks.add(fn); return () => renderHooks.delete(fn); },
-      registerGuard: (g) => { dragGuards.push(g); engageGuards.push(g); },
-      registerCameraConsumer: (fn) => camConsumers.push(fn),
-      registerHandleObjects: (objs) => mgr.registerHandleObjects(objs),
-      ndcMapper: (e) => mgr.pointerToNdc(e), // 多视口:IK 两柄的指针→NDC 重映射(单视口等价整块 canvas)
-    });
-  }
+  installIK({
+    scene, camera: cam.camera, canvas: $('c'),
+    getStore: () => store, getRotation: () => rotation,
+    getLastJoints: () => lastJoints, getLastWorldRot: () => lastWorldRot,
+    getUI: () => ui, getParents: () => model && model.parents, isPlaying: () => playing,
+    onEdit: applyAnnotation, jointGridButtons, setStatus,
+    requestSync: () => { if (syncUI) syncUI(); },
+    toggleButton: $('ik-toggle'),
+    gizmoSpace,
+    registerSyncHook: (fn) => syncHooks.push(fn),
+    registerRenderHook: (fn) => { renderHooks.add(fn); return () => renderHooks.delete(fn); },
+    registerGuard: (g) => { dragGuards.push(g); engageGuards.push(g); },
+    registerCameraConsumer: (fn) => camConsumers.push(fn),
+    registerHandleObjects: (objs) => mgr.registerHandleObjects(objs),
+    ndcMapper: (e) => mgr.pointerToNdc(e), // 多视口:IK 两柄的指针→NDC 重映射(单视口等价整块 canvas)
+  });
 
   window.addEventListener('resize', () => scene.resize());
   // 首屏 #stage 可能从 0→非零(布局未就绪时 scene.resize 早退 → canvas 0×0 → scissor 全黑)。
@@ -747,7 +784,13 @@ function boot4() {
     if (playing && store && store.frameCount() > 0) {
       acc += now - lastTick;
       const interval = 1000 / fps;
-      if (acc >= interval) { acc %= interval; const next = (store.currentFrame() + 1) % store.frameCount(); showFrame(next); }
+      // 上一帧还在解码就不发下一帧:否则解码慢于帧间隔时每次结果都被新请求作废,画面不再刷新。
+      if (acc >= interval && !framePending) {
+        acc %= interval;
+        const next = (store.currentFrame() + 1) % store.frameCount();
+        framePending = true;
+        showFrame(next).finally(() => { framePending = false; });
+      }
     }
     lastTick = now;
     const gizmoBusy = engageGuards.some((g) => g.isEngaged());

@@ -3,8 +3,8 @@
 // 不持有 renderer/scene(由 ViewportManager 统一渲染)。browser-only。
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { focusPlacement, relativeBearing, placeFromBearing } from './framing.js';
-import { cameraPlacement, axisVec } from './view_frame.js';
+import { focusPlacement, relativeBearing, placeFromBearing } from '../smpl_core/framing.js';
+import { cameraPlacement, axisVec } from '../smpl_core/view_frame.js';
 
 // kind: 'perspective' | 'ortho'。dirAxis/upAxis: 标准朝向(R 重置用),'X'|'Y'|'Z'。
 // camera/controls 可注入(主视复用既有 OrbitCam);否则自建。

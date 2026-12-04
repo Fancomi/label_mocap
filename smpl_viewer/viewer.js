@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { createRenderer, applyContainerResize, CameraModes, withDataRotation } from '../smpl_render/index.js';
 import { loadLocalA1SequenceFromFileList, loadLocalA1SequenceFromFiles, loadLocalA1SequenceFromDirSource, loadVideoSequence } from './local_data.js';
-import { fsAccessSupported, DirSource, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from '../label/src/io/dir_source.js';
-import { VideoSource } from '../label/src/io/video_source.js';
+import { fsAccessSupported, DirSource, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from '../smpl_io/dir_source.js';
+import { VideoSource, fpsNote } from '../smpl_io/video_source.js';
+import { videoTexture } from '../smpl_render/video_texture.js';
 import { loadModel } from '../smpl_core/smpl_model.js';
 import { AnnoTimeline } from '../smpl_edit/anno_timeline.js';
 import { PersonPanel } from '../smpl_edit/person_panel.js';
@@ -30,13 +31,10 @@ const ANGLES = [
   ['Spine',  0, 6,12],
 ];
 
-const params = new URLSearchParams(location.search);
-const validate = params.get('validate') === '1';
-
 const $ = id => document.getElementById(id);
 const status = $('status');
 function setStatus(t) { status.textContent = t; }
-const smplModelUrl = new URL('../smpl_web_viewer/public/models/smpl_neutral.meta.json', import.meta.url);
+const smplModelUrl = new URL('../assets/models/smpl_neutral.meta.json', import.meta.url);
 
 // ── Three.js skeleton ─────────────────────────────────────────────────────
 const renderer = createRenderer({ canvas: $('c') });
@@ -81,8 +79,9 @@ function applyVisibility() {
   if (grid) grid.visible = flags.grid && cam.mode === '3d';
   if (axes) axes.visible = flags.axes && cam.mode === '3d';
   // Two image planes: far always on (visible from both modes), near only in 3D.
-  if (bgFar) bgFar.visible = flags.bg;
-  if (bgNear) bgNear.visible = flags.bg && cam.mode === '3d';
+  // 缺图帧 map=null:不画白板。
+  if (bgFar) bgFar.visible = flags.bg && !!bgFar.material.map;
+  if (bgNear) bgNear.visible = flags.bg && !!bgNear.material.map && cam.mode === '3d';
   if (frustum) frustum.visible = cam.mode === '3d';
 }
 
@@ -176,21 +175,27 @@ async function ensureSmplWorker() {
     smplModel = await loadModel(smplModelUrl);
   }
   if (!smplWorker) {
-    smplWorker = new Worker(new URL('./smpl_worker.js', import.meta.url), { type: 'module' });
+    smplWorker = new Worker(new URL('../smpl_core/smpl_worker.js', import.meta.url), { type: 'module' });
     smplWorker.postMessage({ type: 'init', model: smplModel });
   }
   return smplWorker;
 }
 
-function forwardFrame(frame) {
-  return new Promise(async (resolve, reject) => {
-    const worker = await ensureSmplWorker();
+async function forwardFrame(frame) {
+  const worker = await ensureSmplWorker();
+  return new Promise((resolve, reject) => {
     const id = ++requestId;
+    const cleanup = () => {
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('error', onError);
+    };
+    // worker 脚本加载/运行失败只会触发 error 事件,不监听则这帧永远挂起。
+    const onError = (event) => { cleanup(); reject(new Error(event.message || 'smpl worker error')); };
     const onMessage = (event) => {
       const msg = event.data;
       if (msg.requestId !== id && msg.type !== 'ready') return;
       if (msg.type === 'ready') return;
-      worker.removeEventListener('message', onMessage);
+      cleanup();
       if (msg.type === 'error') {
         reject(new Error(msg.message));
         return;
@@ -201,6 +206,7 @@ function forwardFrame(frame) {
       });
     };
     worker.addEventListener('message', onMessage);
+    worker.addEventListener('error', onError);
     worker.postMessage({ type: 'frame', requestId: id, frame });
   });
 }
@@ -226,8 +232,8 @@ async function selectSeq(seqOrId) {
   if (myEpoch !== seqEpoch) return;
 
   if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); mesh = null; }
-  if (bonesGroup) { scene.remove(bonesGroup); bonesGroup = null; }
-  if (pointsGroup) { scene.remove(pointsGroup); pointsGroup = null; }
+  if (bonesGroup) { scene.remove(bonesGroup); disposeGroup(bonesGroup); bonesGroup = null; }
+  if (pointsGroup) { scene.remove(pointsGroup); disposeGroup(pointsGroup); pointsGroup = null; }
   if (frustum) { scene.remove(frustum); frustum.geometry.dispose(); frustum.material.dispose(); frustum = null; }
   if (bgNear) { scene.remove(bgNear); bgNear.geometry.dispose(); bgNear.material.dispose(); bgNear = null; }
   if (bgFar) { scene.remove(bgFar); bgFar.geometry.dispose(); bgFar.material.dispose(); bgFar = null; }
@@ -239,7 +245,7 @@ async function selectSeq(seqOrId) {
   if (curSeq?.videoSource && curSeq.videoSource !== localSeq.videoSource) {
     curSeq.videoSource.dispose();
   }
-  frameCache.clear();
+  clearFrameCache();
 
   curSeq = { ...localSeq, meta, faces };
   if (!curSeq.persons) curSeq.persons = [{ id: 0, frames: curSeq.frames, marks: new Uint8Array(meta.n_frames).fill(1) }];
@@ -336,7 +342,7 @@ async function selectSeq(seqOrId) {
               // 否则 buffer 仍是构造时 3D/fill 的容器全尺寸 → 与 2D 图像 aspect 错配,
               // 纵向数据缩放时被非等比拉伸(与 label app.js snapTo→resize 对齐)。
   refreshMarks();
-  setStatus(`${seqId} ready (${curN} frames) · ${marksSummary()} · 2D`);
+  setStatus(`${seqId} ready (${curN} frames) · ${marksSummary()} · 2D${fpsNote(curSeq.videoSource)}`);
 }
 
 // ── 有/无标注条 + 人物切换 ────────────────────────────────────────────────
@@ -411,29 +417,60 @@ async function loadFrame(i) {
   }
   const myEpoch = seqEpoch;
   let entry = frameCache.get(i);
-  if (!entry) {
+  if (entry) {
+    frameCache.delete(i); frameCache.set(i, entry);   // LRU:刷新为最近使用
+  } else {
     const imageFile = curSeq.images[i]?.getFile ? await curSeq.images[i].getFile() : curSeq.images[i];
-    if (!imageFile) {
-      throw new Error(`missing image for frame ${i}`);
-    }
-    const imageUrl = URL.createObjectURL(imageFile);
-    const tex = await new Promise((resolve, reject) => {
-      new THREE.TextureLoader().load(
-        imageUrl,
-        t => { URL.revokeObjectURL(imageUrl); t.colorSpace = THREE.SRGBColorSpace; resolve(t); },
-        undefined,
-        err => { URL.revokeObjectURL(imageUrl); reject(err); });
-    });
+    // 缺图的帧照常显示人体,只是没有底图(matchImages 允许 null 项)。
+    const tex = imageFile ? await loadImageTexture(imageFile) : null;
     if (myEpoch !== seqEpoch) {
-      tex.dispose();
+      tex?.dispose();
       throw new Error('stale-epoch');
     }
-    entry = { tex, smpl: new Map() };
-    frameCache.set(i, entry);
+    // 并发的同帧请求(拖滑条)可能先一步落了缓存:复用它,丢掉自己这份。
+    const raced = frameCache.get(i);
+    if (raced) { tex?.dispose(); entry = raced; }
+    else {
+      entry = { tex, smpl: new Map() };
+      frameCache.set(i, entry);
+      evictFrameCache();
+    }
   }
   const smpl = await smplFor(i, entry);
   if (myEpoch !== seqEpoch) throw new Error('stale-epoch');
   return { smpl, tex: entry.tex };
+}
+
+// 图像纹理缓存上限:每张 1080p 纹理约 8MB 显存,不设上限会随浏览帧数无限增长。
+const FRAME_CACHE_MAX = 32;
+
+function loadImageTexture(imageFile) {
+  const imageUrl = URL.createObjectURL(imageFile);
+  return new Promise((resolve, reject) => {
+    new THREE.TextureLoader().load(
+      imageUrl,
+      t => { URL.revokeObjectURL(imageUrl); t.colorSpace = THREE.SRGBColorSpace; resolve(t); },
+      undefined,
+      err => { URL.revokeObjectURL(imageUrl); reject(err); });
+  });
+}
+
+function evictFrameCache() {
+  for (const [k, e] of frameCache) {
+    if (frameCache.size <= FRAME_CACHE_MAX) break;
+    if (e.tex === bgTex) continue;   // 正在显示的不淘汰
+    e.tex?.dispose();
+    frameCache.delete(k);
+  }
+}
+
+function clearFrameCache() {
+  for (const e of frameCache.values()) e.tex?.dispose();
+  frameCache.clear();
+}
+
+function disposeGroup(group) {
+  group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
 }
 
 // Atomically apply a fully-loaded frame to the scene.
@@ -487,8 +524,7 @@ async function applyFrame(i) {
   const dst = pos.array;
   for (let v = 0, vlen = sm.verts.length; v < vlen; v += 3) {
     const x = sm.verts[v], y = sm.verts[v + 1];
-    const [rx, ry] = rot(x, y);
-    dst[v] = rx; dst[v + 1] = ry; dst[v + 2] = sm.verts[v + 2];
+    dst[v] = cR * x + sR * y; dst[v + 1] = -sR * x + cR * y; dst[v + 2] = sm.verts[v + 2];
   }
   pos.needsUpdate = true;
   mesh.geometry.computeVertexNormals();
@@ -501,14 +537,13 @@ async function applyFrame(i) {
     rotJ[j * 3] = rx; rotJ[j * 3 + 1] = ry; rotJ[j * 3 + 2] = sm.joints[j * 3 + 2];
     pointsGroup.children[j].position.set(rx, ry, sm.joints[j * 3 + 2]);
   }
+  // 原地写骨段端点:setFromPoints 在 r160 每次都新建 BufferAttribute(新 GL buffer)。
   for (let bi = 0; bi < BONES.length; bi++) {
     const [a, b] = BONES[bi];
-    const line = bonesGroup.children[bi];
-    line.geometry.setFromPoints([
-      new THREE.Vector3(rotJ[a * 3], rotJ[a * 3 + 1], rotJ[a * 3 + 2]),
-      new THREE.Vector3(rotJ[b * 3], rotJ[b * 3 + 1], rotJ[b * 3 + 2]),
-    ]);
-    line.geometry.attributes.position.needsUpdate = true;
+    const attr = bonesGroup.children[bi].geometry.attributes.position;
+    attr.setXYZ(0, rotJ[a * 3], rotJ[a * 3 + 1], rotJ[a * 3 + 2]);
+    attr.setXYZ(1, rotJ[b * 3], rotJ[b * 3 + 1], rotJ[b * 3 + 2]);
+    attr.needsUpdate = true;
   }
   cam.set3DFollowTarget(new THREE.Vector3(rotJ[0], rotJ[1], rotJ[2]));
 
@@ -564,15 +599,21 @@ function layoutBg() {
   // mesh's `rotation.z`. Texture sits in the rotated plane → pixels never get
   // resized to a non-image aspect. With native plane + same rotation as
   // mesh/joints, everything stays pixel-aligned through the camera matrix.
-  bgNear.geometry.dispose();
-  bgNear.geometry = new THREE.PlaneGeometry(p.near.w, p.near.h);
+  // 每个 RAF 都会调用:尺寸没变就只同步位姿,不重建几何。
+  setPlaneSize(bgNear, p.near.w, p.near.h);
   bgNear.position.set(0, 0, p.near.z);
   bgNear.rotation.set(0, 0, -dataRotCw * Math.PI / 2);
-  bgFar.geometry.dispose();
-  bgFar.geometry = new THREE.PlaneGeometry(p.far.w, p.far.h);
+  setPlaneSize(bgFar, p.far.w, p.far.h);
   bgFar.position.set(0, 0, p.far.z);
   bgFar.rotation.set(0, 0, -dataRotCw * Math.PI / 2);
   applyVisibility();
+}
+
+function setPlaneSize(plane, w, h) {
+  const prm = plane.geometry.parameters;
+  if (prm && prm.width === w && prm.height === h) return;
+  plane.geometry.dispose();
+  plane.geometry = new THREE.PlaneGeometry(w, h);
 }
 
 function renderAngles(joints) {
@@ -704,7 +745,7 @@ function openVideoData() {
     setStatus('请选择该视频对应的 SMPL 标注 JSON…');
     const jsonFile = await pickJsonFile();
     const jsonRaw = JSON.parse(await jsonFile.text());
-    const videoSource = await new VideoSource(videoFile, { fps }).ready();
+    const videoSource = await new VideoSource(videoFile, { makeTexture: videoTexture }).ready();   // 原生帧率实测,与播放速度无关
     return loadVideoSequence(videoSource, jsonRaw, { name: videoFile.name });
   });
 }
@@ -744,8 +785,8 @@ $('local-images-input').addEventListener('change', e => {
   fallbackImageFiles = Array.from(e.target.files ?? []);
   openFallbackFiles();
 });
-$('btn-mode-3d').addEventListener('click', () => { cam.switchTo('3d'); applyMode('3d'); resize(); });
-$('btn-mode-2d').addEventListener('click', () => { cam.switchTo('2d'); applyMode('2d'); resize(); });
+$('btn-mode-3d').addEventListener('click', () => { if (!cam) return; cam.switchTo('3d'); applyMode('3d'); resize(); });
+$('btn-mode-2d').addEventListener('click', () => { if (!cam) return; cam.switchTo('2d'); applyMode('2d'); resize(); });
 $('btn-play').addEventListener('click', () => {
   playing = !playing;
   $('btn-play').textContent = playing ? '⏸ 暂停' : '▶ 播放';
@@ -891,17 +932,16 @@ async function tick(ts) {
     if (accT >= iv) {
       accT = accT % iv;
       const next = (curFrame + 1) % curN;
-      const myEpoch = seqEpoch;
       frameBusy = true;
       try { await applyFrame(next); }
       catch (_) { /* stale-epoch or fetch err — drop */ }
-      finally { if (myEpoch === seqEpoch) frameBusy = false; }
+      finally { frameBusy = false; }
     }
   }
   lastTickTs = ts;
   if (cam) {
     cam.update(ts);
-    layoutBg();
+    if (bgNear) layoutBg();
     renderFrame();
   }
 }
@@ -909,10 +949,6 @@ async function tick(ts) {
 // ── Boot ───────────────────────────────────────────────────────────────────
 (async function () {
   resize();
-  if (validate) {
-    setStatus('validate mode requires selecting a local directory in the browser');
-    return;
-  }
   setStatus('请点击「选择数据」开始');
   requestAnimationFrame(ts => { lastTickTs = ts; tick(ts); });
 })();

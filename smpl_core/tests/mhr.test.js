@@ -5,7 +5,7 @@ import { loadModelFromFiles } from '../smpl_model.js';
 import { forwardMhrModel, mhrRestShape, MHR_ROOT_JOINT } from '../mhr.js';
 
 const model = await loadModelFromFiles(
-  new URL('../../smpl_web_viewer/public/models/mhr_lod1.meta.json', import.meta.url),
+  new URL('../../assets/models/mhr_lod1.meta.json', import.meta.url),
   async (u) => new Uint8Array(await readFile(u)));
 // 真值:MHR 官方 TorchScript(修正关闭、零表情),由 tools/mhr/make_mhr_fixture.py 生成。
 const { cases } = JSON.parse(await readFile(new URL('./fixtures/mhr_forward_cases.json', import.meta.url), 'utf8'));

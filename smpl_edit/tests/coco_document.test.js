@@ -123,3 +123,16 @@ test('annotation with no pole_vectors serializes without the field', () => {
   const a = doc.serialize().annotations.find((x) => x.image_id === 7);
   assert.equal('pole_vectors' in a, false);
 });
+
+test('serialize keeps original annotation order and orphans, appends new frames', () => {
+  const raw = { info: {}, images: [{ id: 0 }, { id: 1 }, { id: 2 }], annotations: [
+    { id: 5, image_id: 1, bbox: [1, 1, 2, 2] },
+    { id: 6, image_id: 9, bbox: [3, 3, 4, 4] },   // image_id 不在 images[] 里
+    { id: 7, image_id: 0, bbox: [5, 5, 6, 6] },
+  ], categories: [] };
+  const d = new CocoDocument(raw);
+  d.setAnnotation(2, { bbox: [7, 7, 8, 8] });
+  const out = d.serialize();
+  assert.deepEqual(out.annotations.map((a) => a.id), [5, 6, 7, 8]);
+  assert.deepEqual(Object.keys(out), Object.keys(raw));
+});

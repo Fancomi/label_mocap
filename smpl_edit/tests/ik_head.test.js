@@ -15,7 +15,7 @@ const distance = (a, b) => Math.hypot(...a.map((value, i) => value - b[i]));
 
 async function setup(name) {
   const model = await loadModelFromFiles(
-    new URL('../../smpl_web_viewer/public/models/' + BODY_ASSETS[name], import.meta.url),
+    new URL('../../assets/models/' + BODY_ASSETS[name], import.meta.url),
     async url => new Uint8Array(await readFile(url)),
   );
   const body = createBody(name, model);

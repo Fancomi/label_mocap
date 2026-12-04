@@ -5,9 +5,9 @@
   <title>SMPL 点云标注器</title>
   <script type="importmap">
     { "imports": {
-        "three": "../smpl_web_viewer/public/vendor/three.module.js",
-        "three/addons/controls/OrbitControls.js": "../smpl_web_viewer/public/vendor/OrbitControls.js",
-        "three/addons/controls/TransformControls.js": "../smpl_web_viewer/public/vendor/TransformControls.js"
+        "three": "../assets/vendor/three.module.js",
+        "three/addons/controls/OrbitControls.js": "../assets/vendor/OrbitControls.js",
+        "three/addons/controls/TransformControls.js": "../assets/vendor/TransformControls.js"
     } }
   </script>
   <style>
@@ -21,7 +21,6 @@
     #vp-bar { position:absolute; top:6px; left:6px; z-index:5; display:flex; gap:4px; align-items:center; }
     #vp-bar button { background:#16202c; color:#cfe; border:1px solid #2a3340; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:12px; }
     #vp-bar button.on { background:#2563a8; }
-    #vp-bar .vp-hint { color:#8ab; font-size:10px; margin-left:6px; }
     .vp-split { position:absolute; z-index:4; background:transparent; }
     #vp-split-v { top:0; bottom:0; width:6px; cursor:col-resize; }
     #vp-split-h { right:0; height:6px; cursor:row-resize; }
@@ -141,14 +140,7 @@
     <div id="vp-cap-front" class="vp-cap" title="锁定为重置视角(正)">⊙</div>
     <div id="kbd-hint" class="kbd-hint">
       <div class="kbd-hint-head"><span>快捷键</span><button id="kbd-hint-toggle" title="最小化">▾</button></div>
-      <div class="kbd-hint-body">
-        <div><b>F</b> 居中当前人物（三视口，一次性）</div>
-        <div><b>📌</b> 跟随：开启即居中(同 F)，切帧持续居中</div>
-        <div><b>R</b> 重置当前视口朝向</div>
-        <div><b>[ / ]</b> 上 / 下一有标注帧</div>
-        <div><b>⊙</b> 锁定为重置视角(侧/正)</div>
-        <div class="kbd-hint-note">鼠标所在视口为当前视口</div>
-      </div>
+      <div class="kbd-hint-body"><!-- 由 app.js 按 smpl_edit/shortcuts.js 生成 --></div>
     </div><div id="status">就绪 — 请打开序列目录</div><div id="loading" hidden><div id="loading-text">加载模型…</div><div id="loading-track"><div id="loading-bar"></div></div></div></div>
 
   <aside id="right" class="disabled">

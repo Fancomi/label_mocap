@@ -226,7 +226,8 @@ export class JointFigure {
     this._selected = j;
     const lay = this._layouts?.find((l) => l.key === this._panel);
     if (changed && j != null && lay && !lay.joints.includes(j)) {
-      const other = this._layouts.find((l) => l.key !== 'body' && l.joints.includes(j));
+      // 布局里 body 排第一:从手/脚面板选回躯干关节时切回身体面板。
+      const other = this._layouts.find((l) => l.joints.includes(j));
       if (other) { this._panel = other.key; this._renderFigure(); }
     }
     this._paintSelected();

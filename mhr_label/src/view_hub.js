@@ -4,7 +4,7 @@
 // 指针按命中的视图路由:先点一下切换「当前视图」(手柄只在当前视图显示与拖拽),再操作。
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { focusPlacement } from '../../smpl_edit/framing.js';
+import { focusPlacement } from '../../smpl_core/framing.js';
 import { layoutRects, letterbox, hitRect, alignedWindow, zoomAlignedAt, alignedImageOffset, applyAlignedProjection,
   freeAxisPlacement, defaultFreeAxes, parseFreeAxis, freeFrontOptions } from './layout.js';
 
@@ -239,7 +239,6 @@ export class ViewHub {
     if (sizing === 'fit' && this.activeView()?.kind === 'aligned') this.activeView().reset();
     this.relayout();
   }
-  focusId() { return this._focusId; }
   setMode(mode, focusId = this._focusId) {
     this._mode = mode;
     this._focusId = focusId;

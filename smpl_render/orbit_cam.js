@@ -8,7 +8,7 @@
 // → 拖拽方向错乱/伪万向锁。setFrame 里先写新 up，再写 position/target，最后 update()。
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { cameraPlacement } from '../smpl_edit/view_frame.js';
+import { cameraPlacement } from '../smpl_core/view_frame.js';
 
 export class OrbitCam {
   constructor({ canvas }) {
@@ -22,11 +22,6 @@ export class OrbitCam {
     this.controls.target.set(0, 0, 0);
     this._up = 'Z';
     this._front = 'X';
-  }
-
-  lookAtTarget(vec3) {
-    this.controls.target.set(vec3.x, vec3.y, vec3.z);
-    this.controls.update();
   }
 
   // 设定观察坐标系:up=上轴, front=朝向相机的轴。target=环绕中心, radius=点云半径。

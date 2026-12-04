@@ -27,7 +27,7 @@ import { axisAngleToQuat, quatToEulerXYZ, quatToMat3 } from './rotations.js';
 import { forwardMhrModel, mhrRestShape, MHR_MODEL_PARAMS, MHR_ROOT_JOINT } from './mhr.js';
 import { mhrPoseChannels } from './mhr_pose.js';
 
-// 运行时资产(相对 smpl_web_viewer/public/models/)。
+// 运行时资产(相对 assets/models/)。
 export const BODY_ASSETS = { smpl: 'smpl_neutral.meta.json', mhr: 'mhr_lod1.meta.json' };
 
 export function createBody(name, model) {

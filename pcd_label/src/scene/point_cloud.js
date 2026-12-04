@@ -20,11 +20,12 @@ export class PointCloud {
     this._stride = 1;
     this._solid = [0.8, 0.85, 0.9];
     this._heightAxis = 2; // 高度配色取哪一轴分量(默认 Z = LiDAR 上轴)
+    this._cap = 0;        // 已分配的点数容量:逐帧复用同一组 GPU buffer,只在点数超过容量时扩容
   }
 
-  // 直接存原始数据系坐标，不做基变换。
-  setData({ positions, count }) {
-    this._raw = { positions, count };
+  // 直接存原始数据系坐标，不做基变换。data = null → 清空(不显示任何点)。
+  setData(data) {
+    this._raw = data ? { positions: data.positions, count: data.count } : null;
     this._rebuild();
   }
 
@@ -53,23 +54,36 @@ export class PointCloud {
   setDecimation(ratio) { this._stride = Math.max(1, Math.round(1 / Math.min(1, Math.max(0.01, ratio)))); this._rebuild(); }
   setPointSize(s) { this._mat.size = s; }
   setOpacity(v) { this._mat.opacity = v; this._mat.transparent = v < 1; this._mat.needsUpdate = true; }
-  setSolidColor(rgb) { this._solid = rgb; if (this._mode === 'solid') this._rebuild(); }
   setHeightAxis(idx) { this._heightAxis = idx; if (this._mode === 'height') this._rebuild(); }
 
+  _ensureCapacity(n) {
+    if (n <= this._cap) return;
+    this._cap = Math.ceil(n * 1.25);
+    this._geom.dispose();   // 释放旧 GL buffer;下次渲染按新属性重建
+    this._geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this._cap * 3), 3));
+    this._geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this._cap * 3), 3));
+  }
+
   _rebuild() {
-    if (!this._raw) return;
+    if (!this._raw) { this._geom.setDrawRange(0, 0); return; }
     const { positions, count } = this._raw;
     const stride = this._stride;
     const ha = this._heightAxis;
-    const kept = Math.ceil(count / stride);
-    const pos = new Float32Array(kept * 3);
-    const col = new Float32Array(kept * 3);
+    this._ensureCapacity(Math.ceil(count / stride));
+    const posAttr = this._geom.attributes.position, colAttr = this._geom.attributes.color;
+    const pos = posAttr.array, col = colAttr.array;
+    // 只为当前配色模式扫描需要的范围(range 模式才算距离)。
     let hmin = Infinity, hmax = -Infinity, rmax = 0;
-    for (let i = 0; i < count; i += stride) {
-      const h = positions[i * 3 + ha];
-      if (h < hmin) hmin = h; if (h > hmax) hmax = h;
-      const r = Math.hypot(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
-      if (r > rmax) rmax = r;
+    if (this._mode === 'height' || this._mode === 'range') {
+      for (let i = 0; i < count; i += stride) {
+        if (this._mode === 'height') {
+          const h = positions[i * 3 + ha];
+          if (h < hmin) hmin = h; if (h > hmax) hmax = h;
+        } else {
+          const r = Math.hypot(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+          if (r > rmax) rmax = r;
+        }
+      }
     }
     let k = 0;
     for (let i = 0; i < count; i += stride) {
@@ -83,12 +97,13 @@ export class PointCloud {
       col[k * 3] = c[0]; col[k * 3 + 1] = c[1]; col[k * 3 + 2] = c[2];
       k++;
     }
-    this._geom.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, k * 3), 3));
-    this._geom.setAttribute('color', new THREE.BufferAttribute(col.subarray(0, k * 3), 3));
-    this._geom.attributes.position.needsUpdate = true;
-    this._geom.attributes.color.needsUpdate = true;
+    this._geom.setDrawRange(0, k);
+    for (const attr of [posAttr, colAttr]) {
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(0, k * 3);   // 只上传本帧用到的前 k 个点
+      attr.needsUpdate = true;
+    }
   }
 
   setVisible(v) { this.object.visible = v; }
-  dispose() { this._geom.dispose(); this._mat.dispose(); }
 }

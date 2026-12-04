@@ -14,6 +14,7 @@ import { DragHandle, makeHandleMarker } from './drag_handle.js';
 import { HandleSelection } from './handle_selection.js';
 import { jointWorldQuat } from './gizmo_frame.js';
 import { IKChainGuides } from './ik_chain_guides.js';
+import { CLICK_THRESH } from './joint_picker.js';
 import * as THREE from 'three';
 
 // 安装 IK 插件。返回 uninstall 函数(调用即彻底拆除,不留痕迹)。
@@ -22,7 +23,6 @@ export function installIK(ctx) {
 
   const selection = new HandleSelection();
   let takeoverActive = false;        // syncHook 置位:当前是否处于 IK 接管态(决定切换监听是否生效)
-  const CLICK_THRESH = 4;            // 与 joint_picker 一致:位移 < 4px 视为点击
   const _ray = new THREE.Raycaster();
   let _down = null;                  // pointerdown 起点 {x,y,moved}
   let _hitMarker = null;             // pointerdown 命中的标识 mesh(null=未命中);驱动切换与 JointPicker 让位

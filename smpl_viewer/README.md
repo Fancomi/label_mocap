@@ -8,22 +8,17 @@ data API in the playback path.
 ## Run Locally
 
 ```bash
-bash smpl_viewer/run.sh
+npm run serve
 ```
 
-Open <http://127.0.0.1:8902/>. The root page redirects to
-`smpl_viewer/viewer.html`.
+Open <http://127.0.0.1:5180/> (the repository landing page) and pick
+「SMPL 查看器」, or go straight to <http://127.0.0.1:5180/smpl_viewer/viewer.html>.
 
-Optional arguments:
-
-```bash
-bash smpl_viewer/run.sh 8765
-bash smpl_viewer/run.sh 8765 0.0.0.0
-```
+Port or host differ: `node tools/static_server.mjs --root . --port 8765 --host 0.0.0.0`.
 
 ## Use Data
 
-Click `选择本地 a1 目录` and select a directory like:
+Click `📂 选择数据 ▾` → 目录 and select a directory like:
 
 ```txt
 a_famale_224/a/a1
@@ -51,9 +46,9 @@ for `player_0.json`, then opens a second picker for the JPG frames.
 
 ## GitHub Pages
 
-The repository root `index.html` redirects to `smpl_viewer/viewer.html`, and
-the viewer uses relative module, worker, vendor, and model paths. This lets the
-same page work from a GitHub Pages project URL such as:
+The repository root `index.html` is a landing page linking to
+`smpl_viewer/viewer.html`, and the viewer uses relative module, worker, vendor,
+and model paths. This lets the same page work from a GitHub Pages project URL such as:
 
 ```txt
 https://<user>.github.io/<repo>/smpl_viewer/viewer.html
@@ -62,7 +57,7 @@ https://<user>.github.io/<repo>/smpl_viewer/viewer.html
 The Web runtime model assets are stored as normal repo files under:
 
 ```txt
-smpl_web_viewer/public/models/
+assets/models/
 ```
 
 Do not put these runtime model `.bin` files in Git LFS if the page is expected

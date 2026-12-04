@@ -110,13 +110,13 @@ export class PcdScene {
     this._mesh.geometry.computeBoundingSphere();   // 点选人体网格(JointPicker.onPickBody)要用最新包围球
     this._mesh.geometry.computeBoundingBox();
     for (let j = 0; j < 24; j++) this._jointsGroup.children[j].position.set(joints[j*3], joints[j*3+1], joints[j*3+2]);
+    // 原地写骨段端点:setFromPoints 在 r160 每次都新建 BufferAttribute(拖拽中逐帧换 GL buffer)。
     for (let bi = 0; bi < BONES.length; bi++) {
       const [a, b] = BONES[bi];
-      this._bonesGroup.children[bi].geometry.setFromPoints([
-        new THREE.Vector3(joints[a*3], joints[a*3+1], joints[a*3+2]),
-        new THREE.Vector3(joints[b*3], joints[b*3+1], joints[b*3+2]),
-      ]);
-      this._bonesGroup.children[bi].geometry.attributes.position.needsUpdate = true;
+      const attr = this._bonesGroup.children[bi].geometry.attributes.position;
+      attr.setXYZ(0, joints[a*3], joints[a*3+1], joints[a*3+2]);
+      attr.setXYZ(1, joints[b*3], joints[b*3+1], joints[b*3+2]);
+      attr.needsUpdate = true;
     }
   }
 

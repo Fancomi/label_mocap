@@ -11,6 +11,7 @@ export class RotationState {
     this._rootQ = rootQ;
     this._jointQ = jointQ;            // length 21, each [x,y,z,w]
     this._draftEuler = new Map();     // index (-1=root) -> [rx,ry,rz]
+    this._touched = new Set();        // 本状态里被改过的关节(-1=root),editedFields 只写它们
   }
 
   // body_pose 缺省(如 MHR:身体姿态不以每关节轴角存储)→ 只管整体朝向,jointCount = 0。
@@ -30,8 +31,8 @@ export class RotationState {
   getJointQuat(j) { return this._jointQ[j]; }
   getRootQuat() { return this._rootQ; }
 
-  setJointQuat(j, q) { this._jointQ[j] = q; this._invalidateExcept(j); }
-  setRootQuat(q) { this._rootQ = q; this._invalidateExcept(-1); }
+  setJointQuat(j, q) { this._jointQ[j] = q; this._touched.add(j); this._invalidateExcept(j); }
+  setRootQuat(q) { this._rootQ = q; this._touched.add(-1); this._invalidateExcept(-1); }
 
   getJointEuler(j) {
     if (this._draftEuler.has(j)) return this._draftEuler.get(j);
@@ -44,11 +45,13 @@ export class RotationState {
 
   setJointEuler(j, e) {
     this._jointQ[j] = eulerXYZToQuat(e);
+    this._touched.add(j);
     this._invalidateExcept(j);
     this._draftEuler.set(j, e.slice());
   }
   setRootEuler(e) {
     this._rootQ = eulerXYZToQuat(e);
+    this._touched.add(-1);
     this._invalidateExcept(-1);
     this._draftEuler.set(-1, e.slice());
   }
@@ -70,5 +73,19 @@ export class RotationState {
       body_pose[j * 3] = aa[0]; body_pose[j * 3 + 1] = aa[1]; body_pose[j * 3 + 2] = aa[2];
     }
     return { root_rota, body_pose };
+  }
+
+  // 写回标注用:只含改过的部分,其余槽位沿用 base(当前存储的标注)原值。
+  // 未改的关节不经 四元数→轴角 往返,存储值逐位不变(轴角 >π 的写法、浮点尾数都保留)。
+  editedFields(base) {
+    const out = {};
+    if (this._touched.has(-1)) out.root_rota = quatToAxisAngle(this._rootQ);
+    const joints = [...this._touched].filter((j) => j >= 0);
+    if (!joints.length) return out;
+    const src = base?.body_pose;
+    if (!Array.isArray(src) || src.length !== this._jointQ.length * 3) return { ...out, body_pose: this.toAxisAngle().body_pose };
+    const body_pose = src.slice();
+    for (const j of joints) body_pose.splice(j * 3, 3, ...quatToAxisAngle(this._jointQ[j]));
+    return { ...out, body_pose };
   }
 }

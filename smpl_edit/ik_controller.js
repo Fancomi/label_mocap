@@ -174,7 +174,7 @@ export class IKController {
     const rotation = this._getRotation();
     if (!rotation) return false;
     for (const [slot, q] of entries) rotation.setJointQuat(slot, q);
-    this._getStore().applyFields(rotation.toAxisAngle());
+    this._getStore().applyFields(rotation.editedFields(this._getStore().current?.()));
     this._onEdit();
     return true;
   }

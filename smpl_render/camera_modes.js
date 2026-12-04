@@ -16,7 +16,7 @@ import { viewIntrinsics, viewPixelFromNative, nativePixelFromView, rollQuat, nor
 import { rotateKn } from './data_rotation.js';
 import { frustumOf, extendFrustum, lerpFrustum, viewOffsetFor } from './view_tween.js';
 import { computeBackingSize } from './resize.js';
-import { focusPlacement } from '../smpl_edit/framing.js';
+import { focusPlacement } from '../smpl_core/framing.js';
 
 const TWEEN_MS = 1000;
 
@@ -111,8 +111,6 @@ export class CameraModes {
     return new THREE.Quaternion().setFromRotationMatrix(m);
   }
 
-  // PLACEHOLDER_INTRINSICS
-
   _applyViewOffset() {
     // 用 computeWindow 算缩放子窗口(zoom=1,pan=0 时退化为「主点偏移、窗口=整图」)。
     const win = computeWindow(this._zoomArgs());
@@ -149,7 +147,6 @@ export class CameraModes {
     this._resetZoomPan();
     if (this.mode === '2d' && !this._tween) this._applyPose(this._pose2D);
   }
-  fitMode() { return this._fit; }
   coverActive() { return this._coverAspect != null; }
   setFitMode(fit) { this._fit = fit; this._decideFit(); this._resetZoomPan(); }
   // 宿主在重排画布前告知容器尺寸(cover 判定要用)。
@@ -211,8 +208,6 @@ export class CameraModes {
     this.K = { ...this._meta_K };
     this.setIntrinsics(this.K);
   }
-
-  // PLACEHOLDER_ZOOM
 
   // 统一写入缩放/平移尾巴：写 zoom → clampPan → 写 pan → 应用 viewOffset → 刷新投影。
   _setZoomPan(zoom, panX, panY) {
@@ -328,7 +323,6 @@ export class CameraModes {
     return {
       near: { z: -this.bgPlaneZ3D, w: W * this.bgPlaneZ3D / fx, h: H * this.bgPlaneZ3D / fy },
       far: { z: -this.bgPlaneZ2D, w: W * this.bgPlaneZ2D / fx, h: H * this.bgPlaneZ2D / fy },
-      frustum_visible: this.mode === '3d',
     };
   }
 

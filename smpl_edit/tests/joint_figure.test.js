@@ -6,8 +6,8 @@ import { createSmplBody, createMhrBody } from '../../smpl_core/body_model.js';
 import { figureLayouts, poseGroups } from '../joint_figure.js';
 
 const rd = async (u) => new Uint8Array(await readFile(u));
-const smpl = createSmplBody(await loadModelFromFiles(new URL('../../smpl_web_viewer/public/models/smpl_neutral.meta.json', import.meta.url), rd));
-const mhrModel = await loadModelFromFiles(new URL('../../smpl_web_viewer/public/models/mhr_lod1.meta.json', import.meta.url), rd);
+const smpl = createSmplBody(await loadModelFromFiles(new URL('../../assets/models/smpl_neutral.meta.json', import.meta.url), rd));
+const mhrModel = await loadModelFromFiles(new URL('../../assets/models/mhr_lod1.meta.json', import.meta.url), rd);
 const at = (lay, body, name) => lay.xy[lay.joints.indexOf(body.jointNames.indexOf(name))];
 
 test('SMPL: one body panel, faces the screen (left side on the right), head above feet', () => {

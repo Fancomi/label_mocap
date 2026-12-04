@@ -31,7 +31,7 @@ test('an independent dataset can inject its own measurement and writeback', () =
 for (const name of ['smpl', 'mhr']) {
   test(`${name.toUpperCase()} native wrists, ankles, and an upstream sparse chain use the same solver`, async () => {
     const model = await loadModelFromFiles(
-      new URL('../../smpl_web_viewer/public/models/' + BODY_ASSETS[name], import.meta.url),
+      new URL('../../assets/models/' + BODY_ASSETS[name], import.meta.url),
       async url => new Uint8Array(await readFile(url)),
     );
     const body = createBody(name, model);

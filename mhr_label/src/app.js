@@ -15,19 +15,20 @@ import { PoseGizmo } from '../../smpl_edit/pose_gizmo.js';
 import { GizmoSpace } from '../../smpl_edit/gizmo_space.js';
 import { mountSpaceToggles } from '../../smpl_edit/space_toggle.js';
 import { jointWorldQuat } from '../../smpl_edit/gizmo_frame.js';
-import { bodyBounds, focusTarget } from '../../smpl_edit/framing.js';
+import { bodyBounds, focusTarget } from '../../smpl_core/framing.js';
 import { JointFigure } from '../../smpl_edit/joint_figure.js';
 import { installIK } from '../../smpl_edit/ik_plugin.js';
 import { resolveChains } from '../../smpl_edit/ik_chains.js';
 import { bindShortcuts, shortcutHintHtml } from '../../smpl_edit/shortcuts.js';
 import { AnnoTimeline } from '../../smpl_edit/anno_timeline.js';
 import { findMarked, countMarked } from '../../smpl_edit/frame_marks.js';
-import { LabelScene } from '../../label/src/scene/scene.js';
-import { Panels } from '../../label/src/ui/panels.js';
-import { VideoSource } from '../../label/src/io/video_source.js';
-import { pickDirectory, fsAccessSupported, DirSource } from '../../label/src/io/dir_source.js';
-import { viewConfigOf } from '../../label/src/io/view_config.js';
-import { deriveFrame } from '../../label/src/edit/frame_derive.js';
+import { LabelScene } from '../../smpl_render/scene.js';
+import { Panels } from '../../smpl_edit/panels.js';
+import { VideoSource } from '../../smpl_io/video_source.js';
+import { videoTexture } from '../../smpl_render/video_texture.js';
+import { pickDirectory, fsAccessSupported, DirSource } from '../../smpl_io/dir_source.js';
+import { viewConfigOf } from '../../smpl_io/view_config.js';
+import { deriveFrame } from '../../smpl_edit/frame_derive.js';
 import { ViewHub } from './view_hub.js';
 import { FREE_AXES, freeFrontOptions } from './layout.js';
 import { findPredictionFiles, indexPrediction, predictionFields } from './alt_prediction.js';
@@ -36,7 +37,7 @@ import { installRecorder } from '../../smpl_render/recorder.js';
 
 const $ = (id) => document.getElementById(id);
 const setStatus = (t) => { $('status').textContent = t; };
-const MODELS_DIR = new URL('../../smpl_web_viewer/public/models/', import.meta.url);
+const MODELS_DIR = new URL('../../assets/models/', import.meta.url);
 const MODES = ['root', 'pose', 'beta'];
 const DISPLAY_TOGGLES = [['t-mesh', 'mesh'], ['t-points', 'points'], ['t-bones', 'bones'], ['t-bg', 'bg']];
 
@@ -193,16 +194,26 @@ async function openDataset() {
   const err = checkMhrDoc(raw, src.paths);
   if (err) throw new Error(err);
   setStatus('读取视频…');
-  for (const v of videos.values()) v.dispose();
   const doc = new CocoDocument(raw);
+  // 新视频与模型全部就绪后才替换并释放旧的:任何一步失败,旧数据集原样可用,已建的新视频一并释放。
   const nextVideos = new Map();
-  for (const c of raw.cameras) {
-    nextVideos.set(c.id, await new VideoSource(await src.readFile(c.video), { fps: c.fps > 0 ? c.fps : 30 }).ready());
+  try {
+    for (const c of raw.cameras) {
+      nextVideos.set(c.id, await new VideoSource(await src.readFile(c.video), { fps: c.fps, makeTexture: videoTexture }).ready());
+    }
+    const name = doc.bodyModelName();
+    if (!modelCache.has(name)) modelCache.set(name, await loadModelWithProgress(new URL(BODY_ASSETS[name], MODELS_DIR)));
+  } catch (e) {
+    for (const v of nextVideos.values()) v.dispose();
+    throw e;
   }
   const name = doc.bodyModelName();
-  if (!modelCache.has(name)) modelCache.set(name, await loadModelWithProgress(new URL(BODY_ASSETS[name], MODELS_DIR)));
   if (!body || body.name !== name) setBody(createBody(name, modelCache.get(name)));
 
+  // 旧视频的贴图先从视图摘掉再释放,避免渲染循环继续上传已释放的纹理;seekState 按相机 id 记,换数据集必须清空。
+  for (const id of camOrder) hub.setTexture(id, null);
+  for (const v of videos.values()) v.dispose();
+  seekState.clear();
   dir = src;
   videos = nextVideos;
   camOrder = raw.cameras.map((c) => c.id);
@@ -371,7 +382,7 @@ function renderAnnoActions() {
   const mk = (label, cls, fn) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; host.appendChild(b); };
   // 逐帧改用某个视角的原始预测(一个 undo 单元)。
   for (const [cid, idx] of preds) {
-    const fields = predictionFields(idx, store.currentImageId(), body.fieldKeys);
+    const fields = predictionFields(idx, store.currentFrame(), body.fieldKeys);
     if (!fields) continue;
     mk(`⇄ 采用 ${cid} 预测`, '', () => {
       const pa = idx.get(store.currentImageId());
@@ -630,7 +641,8 @@ function boot() {
       else if (v) { v.reset(); onViewChange(); setStatus(`${v.camId} 已复位缩放/平移`); }
     },
   };
-  bindShortcuts({ actions: shortcutActions, enabled: (a) => !!store && (a === 'play' || a === 'undo' || !isDragging()) });
+  // 拖拽进行中一律不响应快捷键:播放/撤销会在半截事务中途换帧或回滚。
+  bindShortcuts({ actions: shortcutActions, enabled: () => !!store && !isDragging() });
   $('kbd-hint').innerHTML = shortcutHintHtml(shortcutActions, ['对齐视频:滚轮缩放 · 空白处拖动平移 · 双击复位 · <b>Alt+滚轮</b> 沿该相机视线调远近']);
   window.addEventListener('beforeunload', (e) => { if (store && store.revision() !== savedRev) { e.preventDefault(); e.returnValue = ''; } });
   window.addEventListener('resize', () => hub.relayout());
@@ -659,8 +671,11 @@ function boot() {
     if (playing && store) {
       const master = videos.get(camOrder[0]).videoEl;
       if (master.ended) { master.currentTime = 0; master.play().catch(() => {}); }
-      const i = Math.min(store.frameCount() - 1, Math.floor(master.currentTime * (cfgs.get(camOrder[0]).fps || 30) + 1e-3));
-      if (i !== store.currentFrame()) showFrame(i);
+      // 主相机视频时间 → 解码序号 → 帧位置(frameAt);无对应帧(数据裁剪/偏移)时本帧不动,不把解码序号当帧位置。
+      const main = cfgs.get(camOrder[0]);
+      const di = Math.floor(master.currentTime * videos.get(camOrder[0]).fps + 1e-3);
+      const i = main.frameAt(di);
+      if (i != null && i !== store.currentFrame()) showFrame(i);
     }
     for (const hook of renderHooks) hook();
     hub.render(handleObjects, (view) => scene.setLightFromCamera(view.camera, bodyBounds(lastJoints)?.center ?? null));

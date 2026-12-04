@@ -1,4 +1,4 @@
-import { orderedImageNames, basename } from '../label/src/io/image_order.js';
+import { orderedImageNames, basename } from '../smpl_io/image_order.js';
 import { discoverPersons } from '../smpl_edit/person_files.js';
 
 // 工厂默认焦距/主点(初值)；真实图像尺寸由 configureForImage 在加载时学得。

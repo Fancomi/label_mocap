@@ -278,10 +278,14 @@ def build_docs(bundle, videos, cameras=None, extra_calibration=None, init=None, 
                 fuse_stats.append(list(err.values()))
         if chosen:
             main_anns.append({'id': len(main_anns), 'image_id': i, **chosen})
+    # --init 可能点名没有 npz 的相机(其余代码都跳过它):场景估计用第一个有结果的。
+    scene_cam = next((c for c in init if results[c] is not None), None)
+    if scene_cam is None:
+        raise SystemExit(f'--init {",".join(init)} 里没有任何相机有 results/<cam>.npz')
     info = {
         'body_model': 'mhr', 'body_model_version': 'mhr-1.0.1-lod1',
         'world_frame': 'bundle common frame (orb1 native optical) in GL axes (x right, y up, z back), metres',
-        'scene': estimate_scene(calib, init[0], bundle / 'results' / f'{init[0]}.npz'),
+        'scene': estimate_scene(calib, scene_cam, bundle / 'results' / f'{scene_cam}.npz'),
         'source': {'bundle': bundle.name, 'source_id': sid, 'subject_id': cams_json.get('subject_id'),
                    'calibration_status': cams_json.get('status'), 'timeline_camera': cameras[0], 'init_from': init},
     }

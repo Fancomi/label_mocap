@@ -1,21 +1,21 @@
 // label/src/app.js — M2: load, render, navigate, annotate (add/del/undo + display toggles).
 import { loadModel } from '../../smpl_core/smpl_model.js';
 import { BODY_ASSETS, createBody } from '../../smpl_core/body_model.js';
-import { viewConfigOf } from './io/view_config.js';
+import { viewConfigOf } from '../../smpl_io/view_config.js';
 import { CocoDocument } from '../../smpl_edit/coco_document.js';
-import { bodyBounds, focusTarget } from '../../smpl_edit/framing.js';
+import { bodyBounds, focusTarget } from '../../smpl_core/framing.js';
 import { assertHasContent, isPortrait } from './io/source_loader.js';
-import { orderedImageNames, basename } from './io/image_order.js';
+import { orderedImageNames, basename } from '../../smpl_io/image_order.js';
 import { AnnotationStore } from '../../smpl_edit/annotation_store.js';
-import { deriveFrame } from './edit/frame_derive.js';
+import { deriveFrame } from '../../smpl_edit/frame_derive.js';
 import { createPoseState } from '../../smpl_edit/pose_state.js';
 import { JointFigure } from '../../smpl_edit/joint_figure.js';
 import { UIController } from '../../smpl_edit/ui_controller.js';
 import { JointPicker } from '../../smpl_edit/joint_picker.js';
 import { installRecorder } from '../../smpl_render/recorder.js';
 import { CameraModes } from '../../smpl_render/camera_modes.js';
-import { LabelScene } from './scene/scene.js';
-import { Panels } from './ui/panels.js';
+import { LabelScene } from '../../smpl_render/scene.js';
+import { Panels } from '../../smpl_edit/panels.js';
 import { RootHandle } from '../../smpl_edit/root_handle.js';
 import { GizmoSpace } from '../../smpl_edit/gizmo_space.js';
 import { mountSpaceToggles } from '../../smpl_edit/space_toggle.js';
@@ -25,9 +25,10 @@ import { installIK } from '../../smpl_edit/ik_plugin.js';
 import { installGvhmr } from './gvhmr_plugin.js';
 import { projectBboxFromMesh } from './edit/bbox_edit.js';
 import { BboxOverlay } from './edit/bbox_overlay.js';
-import { fsAccessSupported, pickDirectory, DirSource, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from './io/dir_source.js';
-import { isCocoDoc } from './io/anno_validate.js';
-import { VideoSource } from './io/video_source.js';
+import { fsAccessSupported, pickDirectory, DirSource, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from '../../smpl_io/dir_source.js';
+import { isCocoDoc } from '../../smpl_io/anno_validate.js';
+import { VideoSource, fpsNote } from '../../smpl_io/video_source.js';
+import { videoTexture } from '../../smpl_render/video_texture.js';
 import { AnnoTimeline } from '../../smpl_edit/anno_timeline.js';
 import { PersonPanel } from '../../smpl_edit/person_panel.js';
 import { findMarked, countMarked, markedSummary } from '../../smpl_edit/frame_marks.js';
@@ -62,7 +63,7 @@ async function loadModelWithProgress(url) {
   }
 }
 
-const MODELS_DIR = new URL('../../smpl_web_viewer/public/models/', import.meta.url);
+const MODELS_DIR = new URL('../../assets/models/', import.meta.url);
 // 人体模型按数据集 info.body_model 选择(缺省 smpl),资产按名缓存;body = 当前 BodyModel。
 // 关节数/骨骼/关节按钮/keypoints 槽位等全部来自 body 的配置,本文件不写死任何骨架。
 const modelCache = new Map();
@@ -81,6 +82,7 @@ let videoSource = null;
 let readOnly = false;
 let textureLoader = null;
 let currentTexture = null;
+let bgLoadSeq = 0;   // 图像底图请求序号:快速换帧时只采纳最后一次请求的结果
 let playing = false;
 let fps = 24;
 let lastTick = 0;
@@ -215,9 +217,8 @@ async function mountDataset({ background, hint = {} }) {
     // 多相机:视图相机(已含转正)= 标定内参 + 外参位姿,不猜主点。
     cam.configureForImage({ width: viewCfg.width, height: viewCfg.height, ...viewCfg.K });
   } else {
-    const dims = await resolveImageDims(info);
-    if (dims) cam.configureForImage(dims);
-    else cam.resetIntrinsics();
+    const dims = await resolveImageDims(info) ?? { width: FACTORY_META.image_w, height: FACTORY_META.image_h };
+    cam.configureForImage({ ...dims, fx: FACTORY_META.K.fx, fy: FACTORY_META.K.fy });
   }
   const pose = viewCfg ? viewCfg.pose : { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
   cam.setViewPose(pose);
@@ -229,7 +230,7 @@ async function mountDataset({ background, hint = {} }) {
   scene.resize();
   await showFrame(0);
   if (syncUI) syncUI();
-  if (!readOnly) setStatus(`已加载 ${store.frameCount()} 帧 · ${marksSummary()}${personSrc?.skipped?.length ? ` · ⚠ 跳过非标注格式: ${personSrc.skipped.join(', ')}` : ''}`);
+  if (!readOnly) setStatus(`已加载 ${store.frameCount()} 帧 · ${marksSummary()}${fpsNote(videoSource)}${personSrc?.skipped?.length ? ` · ⚠ 跳过非标注格式: ${personSrc.skipped.join(', ')}` : ''}`);
 }
 
 // 按当前文档装载人体模型与显示配置。人体模型变了才重建场景骨架与关节按钮。
@@ -360,7 +361,8 @@ async function openFromDirSource(opts = {}) {
     let videoFile = await dirSource.videoFile();
     if (!videoFile && opts.videoFileOverride) videoFile = opts.videoFileOverride;
     if (videoFile) {
-      videoSource = await new VideoSource(videoFile, { fps }).ready();
+      // 帧号 ↔ 时间按视频原生帧率(实测),与播放速度滑条无关。
+      videoSource = await new VideoSource(videoFile, { makeTexture: videoTexture }).ready();
       bgCount = videoSource.frameCount();
     }
     backgroundKind = 'video';
@@ -375,7 +377,7 @@ async function openFromDirSource(opts = {}) {
     const f = await dirSource.readFile(cams[0].video);
     if (!f) throw new Error(`数据指定的视频不存在: ${cams[0].video}`);
     videoSource?.dispose();
-    videoSource = await new VideoSource(f, { fps: cams[0].fps > 0 ? cams[0].fps : fps }).ready();
+    videoSource = await new VideoSource(f, { fps: cams[0].fps, makeTexture: videoTexture }).ready();
     bgCount = store.frameCount();
     backgroundKind = 'video';
   }
@@ -502,14 +504,23 @@ async function showFrame(i) {
     else { await videoSource.seek(di); scene.setBackgroundTexture(videoSource.texture); }
   } else {
     const file = images.get(i);
-    if (file) {
+    const seq = ++bgLoadSeq;
+    const setTex = (tex) => {
+      if (currentTexture) currentTexture.dispose();
+      currentTexture = tex;
+      scene.setBackgroundTexture(tex);
+    };
+    if (!file) setTex(null);   // 本帧无图:不显示底图,不留上一帧的画面
+    else {
       const url = URL.createObjectURL(file);
       textureLoader ||= new THREE.TextureLoader();
       textureLoader.load(url, (tex) => {
         URL.revokeObjectURL(url);
-        if (currentTexture) currentTexture.dispose();
-        currentTexture = tex;
-        scene.setBackgroundTexture(tex);
+        if (seq !== bgLoadSeq) { tex.dispose(); return; }
+        setTex(tex);
+      }, undefined, () => {
+        URL.revokeObjectURL(url);
+        if (seq === bgLoadSeq) setTex(null);
       });
     }
   }
@@ -598,11 +609,15 @@ async function loadAnnotationJson(file) {
   if (!store) { setStatus('请先打开数据（目录/视频）'); return; }
   const raw = JSON.parse(await file.text());
   if (!isCocoDoc(raw)) { setStatus('该文件不是 SMPL 标注（COCO）格式，未加载'); return; }
+  const cur = persons.current();
+  if (persons.dirty(cur) && !window.confirm(`${personLabel(cur.id)} 有未保存的修改,用该 JSON 整份替换?`)) return;
+  const doc = new CocoDocument(raw);
+  // 先校验(体模型/相机数),失败时当前人物原样保留;applyDocConfig 只在校验通过后才改页面状态。
+  await applyDocConfig(doc);
   const at = store.currentFrame();   // 新 store 从 0 帧起，先记住当前帧再重建以保留
-  const p = persons.replaceStore(persons.currentId(), new AnnotationStore(new CocoDocument(raw)));
+  const p = persons.replaceStore(cur.id, new AnnotationStore(doc));
   watchStores();
   store = p.store;
-  await applyDocConfig(store.document());
   ui = new UIController({ readOnly, modes: editorModes });
   if (syncUI) ui.onChange(syncUI);
   $('slider').max = String(Math.max(0, store.frameCount() - 1));
@@ -682,13 +697,17 @@ function jumpMarked(dir) {
   showFrame(j);
 }
 
+// 无标定数据的相机基线。每次装载都从它出发:configureForImage 只覆盖给出的字段,
+// 不显式带上就会沿用上一个(标定)数据集的焦距/尺寸。
+const FACTORY_META = { K: { fx: 1850, fy: 1850, cx: 960, cy: 540 }, image_w: 1920, image_h: 1080 };
+
 function boot() {
   scene = new LabelScene($('c'));
-  cam = new CameraModes({ canvas: $('c'), meta: { K: { fx: 1850, fy: 1850, cx: 960, cy: 540 }, image_w: 1920, image_h: 1080 } });
+  cam = new CameraModes({ canvas: $('c'), meta: FACTORY_META });
   scene.setCamera(cam);
   cam.onSettled = () => onModeSwitched();   // 2D↔3D 动画结束:画布按目标模式重排(2D 留边/填满),框与手柄重画
   $('btn-open').addEventListener('click', (e) => {
-    if (!fsAccessSupported()) { $('dir-input').click(); return; }
+    if (!fsAccessSupported()) { if (confirmDiscard()) $('dir-input').click(); return; }
     e.stopPropagation();
     const m = $('open-menu'); m.hidden = !m.hidden;
   });
@@ -700,6 +719,8 @@ function boot() {
   });
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const m = $('open-menu'); if (m) m.hidden = true; } });
   // 加载失败:除提示外把场景复位成「明确空白」,避免半初始化的黑屏被当成卡死。
+  // 打开新数据会整体替换人物集合:有未保存修改先确认(与 mhr_label 一致)。
+  const confirmDiscard = () => !persons?.anyDirty() || window.confirm('当前数据有未保存的修改,确定打开其他数据?');
   const onLoadError = (e) => {
     if (e?.name === 'AbortError') return;
     setStatus(String(e?.message ?? e));
@@ -708,11 +729,13 @@ function boot() {
   };
   $('open-dir').addEventListener('click', () => {
     $('open-menu').hidden = true;
+    if (!confirmDiscard()) return;
     openDirectoryData().catch(onLoadError);
   });
   $('open-video').addEventListener('click', () => {
     $('open-menu').hidden = true;
     if (!videoOpenSupported()) { setStatus('当前浏览器不支持打开视频文件,请用 Chrome/Edge'); return; }
+    if (!confirmDiscard()) return;
     openVideoData().catch(onLoadError);
   });
   $('open-json').addEventListener('click', () => {
@@ -743,10 +766,12 @@ function boot() {
   personPanel = new PersonPanel({ host: $('person-panel'), onSelect: selectPerson, onAdd: addPerson, onRenumber: renumberCurrent, onRemove: removePerson });
   window.addEventListener('beforeunload', (e) => { if (persons?.anyDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
-  $('btn-undo').addEventListener('click', () => { if (store) { store.undo(); showFrame(store.currentFrame()); } });
+  // 拖拽中撤销会把半截事务的前快照压到撤销栈之下,原状态再也回不去(与 mhr_label 同一守卫)。
+  const undo = () => { if (store && !isDragging() && store.canUndo()) { store.undo(); showFrame(store.currentFrame()); } };
+  $('btn-undo').addEventListener('click', undo);
   // 快捷键:与 pcd_label / mhr_label 同一张表(smpl_edit/shortcuts.js)。
   const shortcutActions = {
-    undo: () => { store.undo(); showFrame(store.currentFrame()); },
+    undo,
     play: () => setPlaying(!playing),
     prevFrame: () => $('btn-prev').click(),
     nextFrame: () => $('btn-next').click(),
@@ -767,7 +792,8 @@ function boot() {
       setStatus(cam.coverActive() ? '已复位 2D 缩放/平移(填满视口)' : '已复位 2D 缩放/平移');
     },
   };
-  bindShortcuts({ actions: shortcutActions, enabled: (a) => !!store && !isBusy() && (a === 'play' || a === 'undo' || !isDragging()) });
+  // 拖拽进行中一律不响应快捷键:播放/撤销会在半截事务中途换帧或回滚。
+  bindShortcuts({ actions: shortcutActions, enabled: () => !!store && !isBusy() && !isDragging() });
   document.querySelector('#kbd-hint .kbd-hint-body').innerHTML = shortcutHintHtml(shortcutActions, ['2D:滚轮缩放 · 空白处拖动平移 · <b>Alt+滚轮</b> 调深度']);
   $('kbd-hint-toggle').addEventListener('click', () => {
     const min = $('kbd-hint').classList.toggle('min');
