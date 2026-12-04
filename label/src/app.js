@@ -1078,6 +1078,7 @@ function boot() {
       getLastJoints: () => lastJoints, getLastWorldRot: () => lastWorldRot,
       getUI: () => ui, getParents: () => body && body.parents, isPlaying: () => playing,
       getSkeleton: () => body?.ikSkeleton ?? null,
+      getPoseJoints: () => body?.poseJoints,
       onEdit: applyAnnotation, jointGridButtons, setStatus,
       requestSync: () => { if (syncUI) syncUI(); },
       toggleButton: $('ik-toggle'),

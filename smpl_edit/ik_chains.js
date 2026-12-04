@@ -14,7 +14,7 @@ const CHAINS = {
 };
 
 // MHR:按关节名给出,由 resolveChains(body) 解析成骨架索引 + 姿态状态序号。
-// 中间关节(肘/膝)只有 1 个弯曲自由度,MhrPoseState 会把 IK 结果投影到该轴并遵守限位。
+// 中间关节(肘/膝)只有 1 个原生弯曲自由度，IK 直接在这些原生参数和限位内求解。
 export const MHR_CHAIN_NAMES = [
   { name: 'L_Arm', joints: ['l_uparm', 'l_lowarm', 'l_wrist'] },
   { name: 'R_Arm', joints: ['r_uparm', 'r_lowarm', 'r_wrist'] },
@@ -33,8 +33,11 @@ export function resolveChains(body, table = MHR_CHAIN_NAMES) {
     const k = j.map((x) => body.poseJoints.indexOf(x));
     if (![...j, ...k].every((x) => x >= 0)) return null;
     const chain = { name, joints: j, bodyIdx: k };
-    if (kind === 'head') return body.model ? { ...chain, kind, model: body.model } : null;
-    if (body.model) {
+    if (kind) chain.kind = kind;
+    if (body.model && body.name === 'mhr') {
+      chain.model = body.model;
+    }
+    if (chain.model && j.length === 3 && kind !== 'head') {
       const chans = mhrPoseChannels(body.model, j[1]);
       if (chans.length === 1) {
         const { ch, param, coef } = chans[0];
@@ -53,6 +56,30 @@ export function chainsFor(skeleton) { return Array.isArray(skeleton) ? skeleton 
 // 按骨架关节索引查找末端对应的链。
 export function endEffectorChain(skeleton, smplJointIdx) {
   return chainsFor(skeleton).find((c) => c.joints.at(-1) === smplJointIdx) ?? null;
+}
+
+// Other editable joints use a configured chain prefix when available, or
+// the nearest editable ancestor with a lever. The selected joint is the
+// endpoint, so its own rotation and all downstream pose channels are frozen.
+export function upstreamChain(skeleton, joint, parents, poseJoints, points) {
+  if (!parents || !poseJoints.includes(joint)) return null;
+  const configured = chainsFor(skeleton);
+  const prefix = configured.find(chain => chain.joints.indexOf(joint) > 0);
+  let joints = prefix?.joints.slice(0, prefix.joints.indexOf(joint) + 1);
+  if (!joints) {
+    const hasLever = index => !points || Math.hypot(
+      points[index * 3] - points[joint * 3], points[index * 3 + 1] - points[joint * 3 + 1],
+      points[index * 3 + 2] - points[joint * 3 + 2],
+    ) > 1e-6;
+    for (let parent = parents[joint]; parent >= 0; parent = parents[parent]) {
+      if (!poseJoints.includes(parent) || !hasLever(parent)) continue;
+      joints = [parent, joint];
+      break;
+    }
+  }
+  if (!joints) return null;
+  const model = configured.find(chain => chain.model)?.model;
+  return { name: `Joint ${joint}`, kind: 'secondary', joints, bodyIdx: joints.map(j => poseJoints.indexOf(j)), model };
 }
 
 // Copy the solver's ordered joint path into a packed world-space line buffer.

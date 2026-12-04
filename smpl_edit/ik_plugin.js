@@ -38,6 +38,7 @@ export function installIK(ctx) {
     // 骨架名由宿主按当前人体模型给出(ik_chains.js 的键);null = 该模型无 IK 链,插件静默不生效。
     getSkeleton,
     getParents: ctx.getParents,
+    getPoseJoints: ctx.getPoseJoints,
     onEdit: ctx.onEdit,
   });
 
@@ -45,6 +46,7 @@ export function installIK(ctx) {
   const poseJointOf = ctx.poseJointOf ?? ((k) => k + 1);
   // 当前选中链(末端柄/极向量柄共用的解析入口):依 UI 选中关节求链,无则 null。
   const currentChain = () => { const k = ctx.getUI()?.selectedJoint; return k == null ? null : ikController.chainFor(poseJointOf(k)); };
+  const hasPole = chain => !!chain && !chain.kind && chain.joints.length === 3;
 
   // 两柄共享的场景接线;差异仅在 marker 外观、回调、活动态是否仍显示 marker。
   const handleBase = { scene: ctx.scene.threeScene(), camera: ctx.camera, canvas: ctx.canvas, getStore: ctx.getStore, space: ctx.gizmoSpace };
@@ -59,11 +61,11 @@ export function installIK(ctx) {
       // 极向量柄随动:未存人控 pole 时它表示「当前弯曲方向」,拖末端时肢体在变,它要跟着走,
       // 否则下次选中会从旧位置跳到新位置。
       const c = currentChain();
-      if (c && c.kind !== 'head' && !ikController.storedPole(c.name)) poleHandle.moveTo(ikController.autoPoleViz(c));
+      if (hasPole(c) && !ikController.storedPole(c.name)) poleHandle.moveTo(ikController.autoPoleViz(c));
     },
     onEnd: () => {
       ikController.endDrag();
-      if (currentChain()?.kind === 'head') ctx.requestSync();
+      ctx.requestSync();
     },
   });
   ctx.registerGuard(ikHandle);
@@ -76,7 +78,7 @@ export function installIK(ctx) {
     markerAlwaysVisible: true,
     onStart: () => { const c = currentChain(); if (c) ikController.beginPoleDrag(c); },
     onDrag: (worldPos) => ikController.solveToPole(worldPos),
-    onEnd: () => ikController.endPoleDrag(),
+    onEnd: () => { ikController.endPoleDrag(); ctx.requestSync(); },
   });
   ctx.registerGuard(poleHandle);
   // 视图缩放补偿(2D 放大时 1/zoom),与本体的关节/整体手柄同一尺寸规则。
@@ -102,7 +104,7 @@ export function installIK(ctx) {
   const onToggleClick = () => {
     ikEnabled = !ikEnabled;
     ctx.toggleButton.classList.toggle('on', ikEnabled);
-    ctx.setStatus(ikEnabled ? 'IK 拖拽已开启，可拖动头、手腕或脚踝' : 'IK 拖拽已关闭');
+    ctx.setStatus(ikEnabled ? 'IK 拖拽已开启，可拖动有可用上游关节的节点' : 'IK 拖拽已关闭');
     ctx.requestSync();
   };
   ctx.toggleButton.addEventListener('click', onToggleClick);
@@ -127,13 +129,12 @@ export function installIK(ctx) {
   function syncHook() {
     const ui = ctx.getUI();
     if (!ui) return false;
-    // joint-grid 末端灰显/描边:IK 开启时只有末端关节(腕/踝)可拖,其余灰掉;
-    // 关闭时复位(disabled=false、去 .ik)。
+    // IK 开启时灰显没有可移动上游链的关节，关闭时恢复普通旋转编辑。
     const ikActive = ikEnabled && !!getSkeleton();
     ctx.jointGridButtons.forEach((b, j) => {
-      const isEnd = ikActive && !!ikController.chainFor(poseJointOf(j));
-      b.disabled = ikActive && !isEnd;
-      b.classList.toggle('ik', isEnd);
+      const canDrag = ikActive && !!ikController.chainFor(poseJointOf(j));
+      b.disabled = ikActive && !canDrag;
+      b.classList.toggle('ik', canDrag);
     });
     const ikChain = ikActive ? currentChain() : null;
     if (!ctx.isPlaying() && ui.mode === 'pose' && ikChain && ctx.getLastJoints()) {
@@ -142,7 +143,7 @@ export function installIK(ctx) {
       const worldRot = ctx.getLastWorldRot();
       const jRoot = ikChain.joints[0], jEnd = ikChain.joints.at(-1);
       ikHandle.attach(ctx.scene.jointWorldPosition(poseJointOf(ui.selectedJoint)), worldRot && jointWorldQuat(worldRot, jEnd));
-      if (ikChain.kind === 'head') {
+      if (!hasPole(ikChain)) {
         poleHandle.detach();
       } else {
         const stored = ikController.storedPole(ikChain.name);
@@ -168,7 +169,7 @@ export function installIK(ctx) {
   // 不复用 JointPicker:标识 mesh 不是关节球,且语义(切换 vs 选关节)不同。
   const canvas = ctx.canvas;
   const markerUnder = (e) => {
-    if (currentChain()?.kind === 'head') return null;
+    if (!hasPole(currentChain())) return null;
     let nx, ny;
     if (ctx.ndcMapper) { const p = ctx.ndcMapper(e); nx = p.x; ny = p.y; } // 多视口:active 视口子矩形 NDC
     else {
