@@ -6,7 +6,7 @@
 只导出数据管线实际用到的部分:不含姿态修正(交付数据是关闭修正生成的)、不含表情。
 用法:
   python tools/mhr/export_mhr_web_model.py --model <assets>/mhr_model.pt \
-      --license <assets>/LICENSE.txt --out smpl_web_viewer/public/models
+      --license <assets>/LICENSE.txt --out assets/models
 """
 import argparse
 import json

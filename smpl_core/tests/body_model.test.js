@@ -6,8 +6,8 @@ import { forwardSmpl } from '../lbs.js';
 import { createSmplBody, createMhrBody, createBody, bodyModelNameOf, mhrDisplayJoints } from '../body_model.js';
 
 const read = async (u) => new Uint8Array(await readFile(u));
-const smplModel = await loadModelFromFiles(new URL('../../smpl_web_viewer/public/models/smpl_neutral.meta.json', import.meta.url), read);
-const mhrModel = await loadModelFromFiles(new URL('../../smpl_web_viewer/public/models/mhr_lod1.meta.json', import.meta.url), read);
+const smplModel = await loadModelFromFiles(new URL('../../assets/models/smpl_neutral.meta.json', import.meta.url), read);
+const mhrModel = await loadModelFromFiles(new URL('../../assets/models/mhr_lod1.meta.json', import.meta.url), read);
 
 for (const make of [createSmplBody, createMhrBody]) {
   const body = make(make === createSmplBody ? smplModel : mhrModel);

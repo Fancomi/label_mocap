@@ -16,7 +16,7 @@ import { viewIntrinsics, viewPixelFromNative, nativePixelFromView, rollQuat, nor
 import { rotateKn } from './data_rotation.js';
 import { frustumOf, extendFrustum, lerpFrustum, viewOffsetFor } from './view_tween.js';
 import { computeBackingSize } from './resize.js';
-import { focusPlacement } from '../smpl_edit/framing.js';
+import { focusPlacement } from '../smpl_core/framing.js';
 
 const TWEEN_MS = 1000;
 

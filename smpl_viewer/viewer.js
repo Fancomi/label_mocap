@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { createRenderer, applyContainerResize, CameraModes, withDataRotation } from '../smpl_render/index.js';
 import { loadLocalA1SequenceFromFileList, loadLocalA1SequenceFromFiles, loadLocalA1SequenceFromDirSource, loadVideoSequence } from './local_data.js';
-import { fsAccessSupported, DirSource, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from '../label/src/io/dir_source.js';
-import { VideoSource } from '../label/src/io/video_source.js';
+import { fsAccessSupported, DirSource, videoOpenSupported, pickVideoFile, jsonOpenSupported, pickJsonFile } from '../smpl_io/dir_source.js';
+import { VideoSource, fpsNote } from '../smpl_io/video_source.js';
+import { videoTexture } from '../smpl_render/video_texture.js';
 import { loadModel } from '../smpl_core/smpl_model.js';
 import { AnnoTimeline } from '../smpl_edit/anno_timeline.js';
 import { PersonPanel } from '../smpl_edit/person_panel.js';
@@ -30,13 +31,10 @@ const ANGLES = [
   ['Spine',  0, 6,12],
 ];
 
-const params = new URLSearchParams(location.search);
-const validate = params.get('validate') === '1';
-
 const $ = id => document.getElementById(id);
 const status = $('status');
 function setStatus(t) { status.textContent = t; }
-const smplModelUrl = new URL('../smpl_web_viewer/public/models/smpl_neutral.meta.json', import.meta.url);
+const smplModelUrl = new URL('../assets/models/smpl_neutral.meta.json', import.meta.url);
 
 // ── Three.js skeleton ─────────────────────────────────────────────────────
 const renderer = createRenderer({ canvas: $('c') });
@@ -344,7 +342,7 @@ async function selectSeq(seqOrId) {
               // 否则 buffer 仍是构造时 3D/fill 的容器全尺寸 → 与 2D 图像 aspect 错配,
               // 纵向数据缩放时被非等比拉伸(与 label app.js snapTo→resize 对齐)。
   refreshMarks();
-  setStatus(`${seqId} ready (${curN} frames) · ${marksSummary()} · 2D`);
+  setStatus(`${seqId} ready (${curN} frames) · ${marksSummary()} · 2D${fpsNote(curSeq.videoSource)}`);
 }
 
 // ── 有/无标注条 + 人物切换 ────────────────────────────────────────────────
@@ -747,7 +745,7 @@ function openVideoData() {
     setStatus('请选择该视频对应的 SMPL 标注 JSON…');
     const jsonFile = await pickJsonFile();
     const jsonRaw = JSON.parse(await jsonFile.text());
-    const videoSource = await new VideoSource(videoFile, { fps }).ready();
+    const videoSource = await new VideoSource(videoFile, { makeTexture: videoTexture }).ready();   // 原生帧率实测,与播放速度无关
     return loadVideoSequence(videoSource, jsonRaw, { name: videoFile.name });
   });
 }
@@ -951,10 +949,6 @@ async function tick(ts) {
 // ── Boot ───────────────────────────────────────────────────────────────────
 (async function () {
   resize();
-  if (validate) {
-    setStatus('validate mode requires selecting a local directory in the browser');
-    return;
-  }
   setStatus('请点击「选择数据」开始');
   requestAnimationFrame(ts => { lastTickTs = ts; tick(ts); });
 })();

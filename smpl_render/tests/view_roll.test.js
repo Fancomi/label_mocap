@@ -6,7 +6,7 @@ const K = { fx: 1500, fy: 1480, cx: 951, cy: 532 };
 const W = 1920, H = 1080;
 const close = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
 
-// GL 相机系点 → 像素(同 label/src/scene/projection.js)
+// GL 相机系点 → 像素(同 smpl_core/projection.js)
 const project = ([x, y, z], k) => [k.fx * x / -z + k.cx, k.fy * -y / -z + k.cy];
 // 四元数旋转向量
 const rot = ([qx, qy, qz, qw], [x, y, z]) => {

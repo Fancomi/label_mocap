@@ -8,7 +8,7 @@
 // → 拖拽方向错乱/伪万向锁。setFrame 里先写新 up，再写 position/target，最后 update()。
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { cameraPlacement } from '../smpl_edit/view_frame.js';
+import { cameraPlacement } from '../smpl_core/view_frame.js';
 
 export class OrbitCam {
   constructor({ canvas }) {
